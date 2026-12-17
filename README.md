@@ -32,37 +32,38 @@ Two forms of absence (UI-REQ-005): a value that was to be read and was not is a 
 
 ## LabVIEW mapping (UI-REQ-007: one `.ctl` per type, named by the TypeScript type)
 
-| TypeScript type | LabVIEW form | `.ctl` name |
-| --- | --- | --- |
-| `State`, `StateWord`, `Colour`, `Unit`, `LimitKind`, `LineKind`, `BlockKind`, `Request`, `RefKind`, `LaneState`, `OrderState`, `RecordState` | enum of strings (the literal is the wire value) | `State.ctl` ... `RecordState.ctl` |
-| `TimeStamp`, `TimeOfDay`, `Date`, `Offset` | string in the fixed format (one format VI per type) | `TimeStamp.ctl` ... `Offset.ctl` |
-| `Quantity` | cluster: DBL value, `Unit` enum, string text | `Quantity.ctl` |
-| `Limit` | cluster: `LimitKind` enum, DBL value, `Unit` enum, `State` enum (broken state) | `Limit.ctl` |
-| `Entry` | cluster: string key, `Quantity`, `Limit` | `Entry.ctl` |
-| `Age` | cluster: I32 seconds, I32 limit seconds, `State` enum | `Age.ctl` |
-| `Fact` | cluster: string group, string name, string description, array of `Entry`, `State` enum, `TimeStamp` string, `Age` | `Fact.ctl` |
-| `ChangeEntry` | cluster: three strings | `ChangeEntry.ctl` |
-| `Change` | cluster: `TimeStamp` string, I32 watched, I32 changed, array of `ChangeEntry` | `Change.ctl` |
-| `ReadFact` | cluster: boolean read, `Fact`, string reason | `ReadFact.ctl` |
-| `ReadChange` | cluster: boolean read, `Change`, string reason | `ReadChange.ctl` |
-| `Health` | cluster: I32 groups read, I32 groups total, DBL seconds, I32 exit code, `ReadChange` | `Health.ctl` |
-| `Line` | cluster: `LineKind` enum, string text, `ReadFact` | `Line.ctl` |
-| `Banner` | cluster: `State` enum, string why, `TimeStamp` string, `Colour` enum | `Banner.ctl` |
-| `Reading` | cluster: `Banner`, `Health`, array of `Line`, array of `Fact`, I32 malformed lines, `Age`, boolean stale | `Reading.ctl` |
-| `FrameBody` | cluster: `State` enum, string why, `TimeOfDay` string, string block | `FrameBody.ctl` |
-| `EncodedFrame` | cluster: `Request` enum, I32 bytes, I32 body length, string body | `EncodedFrame.ctl` |
-| `FrameFormat` | cluster: five I32 (bytes, length digits, fact columns, refresh seconds, fresh seconds) | `FrameFormat.ctl` |
-| `Page` | cluster: string name, string address, string group, boolean published, `TimeStamp` string | `Page.ctl` |
-| `Links` | cluster: array of `Page`, I32 answered, I32 total | `Links.ctl` |
-| `Rect` | cluster: four I32 (x, y, width, height) | `Rect.ctl` |
-| `Font` | cluster: I32 points, `Colour` enum, boolean bold | `Font.ctl` |
-| `Block` | cluster: `BlockKind` enum, string group, `Rect`, `Font`, I32 rows | `Block.ctl` |
-| `Repository` | cluster: string owner, string name | `Repository.ctl` |
-| `Ref` | cluster: `RefKind` enum, I32 number, string name, string commit | `Ref.ctl` |
-| `Record` | cluster: `Repository`, I32 number, string title, `RecordState` enum, string head, `TimeStamp` string | `Record.ctl` |
-| `Lane` | cluster: string id, string title, string model, string session, `LaneState` enum, `TimeStamp` string | `Lane.ctl` |
-| `Order` | cluster: string id, string from, string to, string subject, string authority, `TimeStamp` string, `OrderState` enum | `Order.ctl` |
-| `Handoff` | cluster: I32 issue, I64 comment identifier, I32 build, `TimeStamp` string, `Lane` | `Handoff.ctl` |
+| TypeScript type | LabVIEW form | `.ctl` name | Requirement | System requirement |
+| --- | --- | --- | --- | --- |
+| `State`, `StateWord`, `Colour`, `Unit`, `LimitKind`, `LineKind`, `BlockKind`, `Request`, `RefKind`, `LaneState`, `OrderState`, `RecordState` | enum of strings (the literal is the wire value) | `State.ctl` ... `RecordState.ctl` | UI-REQ-003 | none on main |
+| `TimeStamp`, `TimeOfDay`, `Date`, `Offset` | string in the fixed format (one format VI per type) | `TimeStamp.ctl` ... `Offset.ctl` | UI-REQ-003 | none on main |
+| `Quantity` | cluster: DBL value, `Unit` enum, string text | `Quantity.ctl` | UI-REQ-003, UI-REQ-005 | none on main |
+| `Limit` | cluster: `LimitKind` enum, DBL value, `Unit` enum, `State` enum (broken state) | `Limit.ctl` | UI-REQ-003 | none on main |
+| `Entry` | cluster: string key, `Quantity`, `Limit` | `Entry.ctl` | UI-REQ-003 | none on main |
+| `Age` | cluster: I32 seconds, I32 limit seconds, `State` enum | `Age.ctl` | PAN-REQ-008 | SYS-REQ-053 |
+| `Fact` | cluster: string group, string name, string description, array of `Entry`, `State` enum, `TimeStamp` string, `Age` | `Fact.ctl` | UI-REQ-003 | none on main |
+| `ChangeEntry` | cluster: three strings | `ChangeEntry.ctl` | PAN-REQ-008 | SYS-REQ-053 |
+| `Change` | cluster: `TimeStamp` string, I32 watched, I32 changed, array of `ChangeEntry` | `Change.ctl` | PAN-REQ-008 | SYS-REQ-053 |
+| `ReadFact` | cluster: boolean read, `Fact`, string reason | `ReadFact.ctl` | UI-REQ-005 | none on main |
+| `ReadChange` | cluster: boolean read, `Change`, string reason | `ReadChange.ctl` | UI-REQ-005 | none on main |
+| `Health` | cluster: I32 groups read, I32 groups total, DBL seconds, I32 exit code, `ReadChange` | `Health.ctl` | UI-REQ-006 | none on main |
+| `Line` | cluster: `LineKind` enum, string text, `ReadFact` | `Line.ctl` | UI-REQ-006 | none on main |
+| `Banner` | cluster: `State` enum, string why, `TimeStamp` string, `Colour` enum | `Banner.ctl` | PAN-REQ-001 | SYS-REQ-053, SYS-REQ-054 |
+| `Reading` | cluster: `Banner`, `Health`, array of `Line`, array of `Fact`, I32 malformed lines, `Age`, boolean stale | `Reading.ctl` | UI-REQ-001, UI-REQ-003 (no parent on main) | SYS-REQ-054, SYS-REQ-055 |
+| `FrameBody` | cluster: `State` enum, string why, `TimeOfDay` string, string block | `FrameBody.ctl` | UI-REQ-006 | none on main |
+| `EncodedFrame` | cluster: `Request` enum, I32 bytes, I32 body length, string body | `EncodedFrame.ctl` | UI-REQ-006 | none on main |
+| `FrameFormat` | cluster: five I32 (bytes, length digits, fact columns, refresh seconds, fresh seconds) | `FrameFormat.ctl` | UI-REQ-006 | none on main |
+| `Page` | cluster: string name, string address, string group, boolean published, `TimeStamp` string | `Page.ctl` | PAN-REQ-007 | SYS-REQ-022, SYS-REQ-023 |
+| `Links` | cluster: array of `Page`, I32 answered, I32 total | `Links.ctl` | PAN-REQ-007 | SYS-REQ-022, SYS-REQ-023 |
+| `Rect` | cluster: four I32 (x, y, width, height) | `Rect.ctl` | PAN-REQ-006 | none on main |
+| `Font` | cluster: I32 points, `Colour` enum, boolean bold | `Font.ctl` | PAN-REQ-006 | none on main |
+| `Block` | cluster: `BlockKind` enum, string group, `Rect`, `Font`, I32 rows | `Block.ctl` | PAN-REQ-006 | none on main |
+| `Repository` | cluster: string owner, string name | `Repository.ctl` | UI-REQ-003 (open point 3) | none on main |
+| `Ref` | cluster: `RefKind` enum, I32 number, string name, string commit | `Ref.ctl` | UI-REQ-003 (open point 3) | none on main |
+| `Record` | cluster: `Repository`, I32 number, string title, `RecordState` enum, string head, `TimeStamp` string | `Record.ctl` | UI-REQ-003 (open point 3) | none on main |
+| `Lane` | cluster: string id, string title, string model, string session, `LaneState` enum, `TimeStamp` string | `Lane.ctl` | UI-REQ-003 (open point 3) | none on main |
+| `Order` | cluster: string id, string from, string to, string subject, string authority, `TimeStamp` string, `OrderState` enum | `Order.ctl` | UI-REQ-003 (open point 3) | none on main |
+| `Handoff` | cluster: I32 issue, I64 comment identifier, I32 build, `TimeStamp` string, `Lane` | `Handoff.ctl` | UI-REQ-003 (open point 3) | none on main |
+The two last columns link each type to the software requirement it serves and to that requirement's parent in the system requirements (the trace on the wiki pages `Ecosystem-UI-requirements` and `Status-panel-requirements`, 17 December 2026). "None on main" marks a requirement without a parent among the 78 rows on main; for each of them a new system requirement is proposed on the wiki page `Ecosystem-UI-requirements` (rows P1, P2, P4), for the operator's decision, and is not named here until it exists. The types do not change with these columns.
 
 ## The frame and the set (UI-REQ-006)
 
