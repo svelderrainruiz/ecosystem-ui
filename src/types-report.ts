@@ -306,17 +306,20 @@ export function adler32(out: Buffer): number {
   return ((b << 16) | a) >>> 0;
 }
 
-/** The decompressed blocks of a VI file, in file order and kept apart (a name is searched in one block, then in the later ones). A
- * file without the header `RSRC` and the signature `LVINLBVW` is refused before any block is read. A block starts where the zlib header
- * check passes, inflates without error and ends with the Adler-32 of its inflated bytes (RFC 1950), so the block is one whole stream; the scan continues after the block's last byte, so the compressed bytes of a block are
- * never read as a header (the bytes between blocks are scanned byte by byte; a candidate that does not inflate costs one failed
- * inflation). A file without a block is refused, not read as empty. */
-export function viStreams(file: string): Buffer[] {
-  const bytes = readFileSync(file);
+/** One compressed block of a VI file: where its zlib stream starts in the file, its length in bytes and its inflated bytes. */
+export interface ViBlock { start: number; length: number; data: Buffer; }
+
+/** The compressed blocks of the bytes of a VI file, in file order, with the place and the length of each stream (`name` names the
+ * file in the messages). A file without the header `RSRC` and the signature `LVINLBVW` is refused before any block is read. A block
+ * starts where the zlib header check passes, inflates without error and ends with the Adler-32 of its inflated bytes (RFC 1950), so
+ * the block is one whole stream; the scan continues after the block's last byte, so the compressed bytes of a block are never read as a
+ * header (the bytes between blocks are scanned byte by byte; a candidate that does not inflate costs one failed inflation). A file
+ * without a block is refused, not read as empty. */
+export function viBlocks(bytes: Buffer, name: string): ViBlock[] {
   if (bytes.length < 16 || !bytes.subarray(0, 4).equals(VI_HEADER) || !bytes.subarray(8, 16).equals(VI_SIGNATURE)) {
-    throw new Error(`${file}: not a LabVIEW VI file (the header RSRC and the signature LVINLBVW are missing)`);
+    throw new Error(`${name}: not a LabVIEW VI file (the header RSRC and the signature LVINLBVW are missing)`);
   }
-  const streams: Buffer[] = [];
+  const blocks: ViBlock[] = [];
   let i = 16;
   while (i < bytes.length - 1) {
     if (!zlibHeader(bytes, i)) { i++; continue; }
@@ -324,11 +327,16 @@ export function viStreams(file: string): Buffer[] {
     try { read = inflateSync(bytes.subarray(i), { info: true }) as unknown as typeof read; } catch { i++; continue; }
     const length = streamLength(bytes, i, read.buffer, read.engine.bytesWritten);
     if (!hasCheckSum(bytes, i, length, read.buffer)) { i++; continue; }
-    streams.push(read.buffer);
+    blocks.push({ start: i, length, data: read.buffer });
     i += length;
   }
-  if (streams.length === 0) throw new Error(`${file}: no compressed block; not a LabVIEW VI file of the expected form`);
-  return streams;
+  if (blocks.length === 0) throw new Error(`${name}: no compressed block; not a LabVIEW VI file of the expected form`);
+  return blocks;
+}
+
+/** The decompressed blocks of a VI file (`viBlocks` on the file's bytes). */
+export function viStreams(file: string): Buffer[] {
+  return viBlocks(readFileSync(file), file).map((block) => block.data);
 }
 
 const wordChar = /[A-Za-z0-9_]/;
