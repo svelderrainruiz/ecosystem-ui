@@ -1,6 +1,6 @@
 # ecosystem-ui: the type set and the parser of the official UI
 
-Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-REQ-001 to UI-REQ-008): TypeScript only. This repository holds the datatypes, one reference reading, the parser of the frame into a `Reading` (phase 1b) and their checks. No LabVIEW file exists here; phase 2 ports every type to a LabVIEW type definition (`.ctl`) named after it, once the design is agreed (UI-REQ-007).
+Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-REQ-001 to UI-REQ-008): TypeScript only. This repository holds the datatypes, one reference reading, the parser of the frame into a `Reading` (phase 1b) and their checks. The LabVIEW side of phase 2 lives in `labview/`: one type VI per type, named by the type (the route decision of 17 December 2026, UI-REQ-007); a `.ctl` is made from a type VI's control when that route opens.
 
 ## What is here
 
@@ -34,6 +34,8 @@ Every type is one of: `string`, `boolean`, `number` (a field is a 64-bit real `D
 Two forms of absence (UI-REQ-005): a value that was to be read and was not is a `Read` record (`read` false, the default value, the reason); a rule that does not apply is the enum member `none` (a `Limit` of kind `none`).
 
 ## LabVIEW mapping (UI-REQ-007: one `.ctl` per type, named by the TypeScript type)
+
+The names of the column `.ctl` name are the type names. Until the `.ctl` route opens, each type is a type VI of the same name in `labview/` (the route decision of 17 December 2026, wiki `Ecosystem-UI-requirements`); `labview/Quantity.vi` is the first, a LabVIEW 2026 file built by LabVIEW's Nigel agent to the type text of `types/value.ts` (one cluster control `Quantity`). The VIs are binary files; `.gitattributes` marks `*.vi` binary. The listing of each VI's fields against its TypeScript type is the report of the next step.
 
 | TypeScript type | LabVIEW form | `.ctl` name | Requirement | System requirement |
 | --- | --- | --- | --- | --- |
