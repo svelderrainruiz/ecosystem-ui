@@ -303,20 +303,44 @@ export function viStreams(file: string): Buffer[] {
 
 const wordChar = /[A-Za-z0-9_]/;
 
-/** Finds a name of the listing in `bytes` at or after `from`; -1 when absent. A name of at most three bytes must stand as a
- * length-prefixed string (one length byte, then the bytes of the name in UTF-8) and is searched only in that form: `s` is never
- * searched as its plain byte, so it is not read inside `units` or inside a longer string; a longer name is found as itself. In both
- * forms the byte after the name is not a letter, a digit or an underscore: a name is a whole word, never the start of a longer one. */
+/** The first position at or after `from` where `needle` stands as a whole word: the byte after it, and when `bothSides` is set
+ * the byte before it too, is not a letter, a digit or an underscore; -1 when there is none. */
+function firstStanding(bytes: Buffer, needle: Buffer, from: number, bothSides: boolean): number {
+  for (let at = bytes.indexOf(needle, from); at >= 0; at = bytes.indexOf(needle, at + 1)) {
+    const after = bytes[at + needle.length];
+    if (after !== undefined && wordChar.test(String.fromCharCode(after))) continue;
+    if (bothSides) {
+      const before = bytes[at - 1];
+      if (before !== undefined && wordChar.test(String.fromCharCode(before))) continue;
+    }
+    return at;
+  }
+  return -1;
+}
+
+/** Finds a name of the listing in `bytes` at or after `from`; -1 when absent. A name of one byte must stand as a length-prefixed
+ * string (one length byte, then the byte of the name): `s` is never searched as its plain byte, so it is not read inside `units` or
+ * inside binary data. A name of two or three bytes stands in that form or as a whole word on both sides, and of the two forms
+ * the earliest is taken. Why both forms, measured on 17 December 2026 in the first block of `Age.vi` (4263 bytes): LabVIEW
+ * stores a label of three or four characters without a length byte (`64 22` then `Age`, `84 22` then `Date`) and a label of
+ * five or more characters with one (`c4 22 05` then `Limit`), so a rule of the prefixed form alone missed the label `Age` in
+ * the first block and found its only length-prefixed copy after the names of the fields in the last block, where the listing
+ * order is lost (7 differences, exit 1, on a correct VI). Why the earliest, measured on `Limit.vi` the same day: a later copy can be
+ * another text. The item `GB` stands as a length-prefixed string at one place and, seventeen bytes later, as a whole word
+ * inside `GB/s`; a rule that took the whole-word form first put the position of `GB` on the later copy, after which the items
+ * `G`, `A`, `R` and `N` of the next enum were reported not found (4 differences, exit 1) on a correct VI. A longer name is
+ * found as itself. In every form the byte after the name is not a letter, a digit or an underscore: a name is a whole word,
+ * never the start of a longer one. */
 export function findName(bytes: Buffer, text: string, from: number): number {
   const chars = Buffer.from(text, 'utf8');
   if (chars.length === 0 || chars.length > 255) return -1;
   const start = Math.max(0, from);
-  const needle = chars.length > 3 ? chars : Buffer.concat([Buffer.from([chars.length]), chars]);
-  for (let at = bytes.indexOf(needle, start); at >= 0; at = bytes.indexOf(needle, at + 1)) {
-    const after = bytes[at + needle.length];
-    if (after === undefined || !wordChar.test(String.fromCharCode(after))) return at;
-  }
-  return -1;
+  if (chars.length > 3) return firstStanding(bytes, chars, start, false);
+  const prefixed = firstStanding(bytes, Buffer.concat([Buffer.from([chars.length]), chars]), start, false);
+  if (chars.length === 1) return prefixed;
+  const plain = firstStanding(bytes, chars, start, true);
+  const found = [prefixed, plain].filter((at) => at >= 0);
+  return found.length === 0 ? -1 : Math.min(...found);
 }
 
 /** Checks that every label and enum item of a block is in the saved VI file, in listing order: in the block where the previous row

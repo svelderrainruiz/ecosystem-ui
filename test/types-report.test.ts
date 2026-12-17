@@ -44,14 +44,17 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types and the twelve enums', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first four clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
     assert.deepEqual(expectedRows(name, types.get(name)!).map((r) => `${r.kind}|${r.text}|${r.dataType}`), [`control|${name}|String`]);
   }
+  assert.deepEqual(expectedRows('Change', types.get('Change')!).map((r) => `${r.kind}|${r.text}|${r.dataType}`), [  // the array of a cluster: the fields of the element follow their field
+    'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
+  ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 17);
+  assert.equal(summary.length, 21);
   assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
   assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
@@ -104,7 +107,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '17 types, 0 differences');
+    assert.equal(lines.at(-1), '21 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
@@ -164,7 +167,7 @@ test('g: a nested type lists the fields of its clusters and the items of its enu
   assert.equal(expectedRows('Links', types.get('Links')!).find((r) => r.text === 'pages')?.dataType, 'Array of Cluster');
 });
 
-test('h: a short name is found only as a length-prefixed string, a long one as itself, and a name is never the start of a longer word', () => {
+test('h: a name of one byte is found only as a length-prefixed string, one of two or three bytes in that form or as a whole word on both sides, whichever stands first, a long one as itself, and a name is never the start or the end of a longer word', () => {
   const bytes = Buffer.concat([Buffer.from([5]), Buffer.from('units', 'latin1'), Buffer.from([1]), Buffer.from('s', 'latin1'), Buffer.from([3]), Buffer.from('min', 'latin1')]);
   assert.equal(findName(bytes, 's', 6), 6);
   assert.equal(findName(bytes, 's', 7), -1);
@@ -176,6 +179,24 @@ test('h: a short name is found only as a length-prefixed string, a long one as i
   assert.equal(findName(Buffer.from('units', 'latin1'), 'unit', 0), -1);
   assert.equal(findName(Buffer.concat([Buffer.from([4, 0x84, 0x22]), Buffer.from('unit', 'latin1'), Buffer.from([0])]), 'unit', 0), 3);
   assert.equal(findName(Buffer.from([1, 0x73, 0x68]), 's', 0), -1);
+  // the label `Age` as the first block of Age.vi holds it: without a length byte, between bytes that are not word characters
+  const ageLabel = Buffer.concat([Buffer.from([0x64, 0x22]), Buffer.from('Age'), Buffer.from([0x84, 0x24, 1, 0, 0, 0])]);
+  assert.equal(findName(ageLabel, 'Age', 0), 2);
+  assert.equal(findName(Buffer.from('Page'), 'Age', 0), -1);
+  assert.equal(findName(Buffer.from('AgeV2'), 'Age', 0), -1);
+  assert.equal(findName(Buffer.from([0x22, 0x73, 0x84]), 's', 0), -1);
+  assert.equal(findName(Buffer.concat([Buffer.from([9]), Buffer.from('xxAge'), Buffer.from([0])]), 'Age', 0), -1);
+  // a length-prefixed copy alone is found at the position of its length byte
+  assert.equal(findName(Buffer.concat([Buffer.from([3]), Buffer.from('Age'), Buffer.from([0])]), 'Age', 0), 0);
+  // of the two forms the earliest is taken: a whole-word copy that stands later is not preferred over a length-prefixed item,
+  // because the later copy can be another text (measured on Limit.vi: `GB` stands as a length-prefixed item and, seventeen
+  // bytes later, as a whole word inside `GB/s`; taken first, it left the four items after the Unit not found)
+  const gb = Buffer.concat([Buffer.from([0]), Buffer.alloc(9), Buffer.from([2]), Buffer.from('GB'), Buffer.alloc(17), Buffer.from('GB/s'), Buffer.from([0])]);
+  assert.equal(findName(gb, 'GB', 0), 10);
+  // a length-prefixed copy before the label does not hide the label from a search that starts after the copy
+  const copyAndLabel = Buffer.concat([Buffer.from([3]), Buffer.from('Age'), Buffer.from([0]), ageLabel]);
+  assert.equal(findName(copyAndLabel, 'Age', 0), 0);
+  assert.equal(findName(copyAndLabel, 'Age', 4), 7);
 });
 
 test('i: the blocks of a VI file are read apart: a file without the VI header or without a block is refused, a false zlib header is not a block, a block of a small window is read, a stream with a wrong check sum is not a block', () => {
