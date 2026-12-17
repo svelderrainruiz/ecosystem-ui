@@ -129,7 +129,10 @@ export function loadTypes(indexPath: string): Map<string, Shape> {
 }
 
 /** The items of an enum in the order of its literal's text, whatever the order of the compiler's union (its members are ordered by their internal ids, which follow
- * the order in which each string literal was first created in the program: `Colour`, written after `StateWord`, would read green, amber, red, off. */
+ * the order in which each string literal was first created in the program: `Colour`, written after `StateWord`, would read green, amber, red, off).
+ * `loadTypes` applies it to every listed type and `shapeOf` to an enum whose type carries an alias, so an enum nested in a cluster follows the same rule (measured
+ * 17 December 2026 on the seven type VIs of batch 3e: the union of `Colour` read green, amber, red, off for the `colour` of `Font`, and that of `LaneState` read
+ * `done` first for the `state` of `Lane`; their literals read off, green, amber, red and idle, running, waiting, blocked, done). */
 export function itemsInLiteralOrder(symbol: ts.Symbol, shape: Shape): Shape {
   if (shape.kind !== 'enum') return shape;
   const name = symbol.getName();
@@ -168,7 +171,12 @@ export function shapeOf(type: ts.Type, checker: ts.TypeChecker, path: string, ke
     if (!members.every((m) => m.flags & ts.TypeFlags.StringLiteral)) throw new Error(`${path}: a union other than an enum of string literals`);
     const items = members.map((m) => m.value);
     if (new Set(items).size !== items.length) throw new Error(`${path}: an item is listed twice`);
-    return { kind: 'enum', items };
+    const shape: Shape = { kind: 'enum', items };
+    // The items in the order of the literal (`itemsInLiteralOrder`), read from the declaration of the alias the type carries: an enum nested in a cluster
+    // (`colour` of `Font`, `state` of `Lane`) is read like a listed enum, and an alias whose declaration is not a literal union is refused with its name;
+    // a union written inline, which carries no alias, keeps the order of the compiler's union.
+    const alias = type.aliasSymbol;
+    return alias ? itemsInLiteralOrder(alias, shape) : shape;
   }
   if (flags & ts.TypeFlags.String) return { kind: 'string' };
   if (flags & ts.TypeFlags.Number) return { kind: 'number', key: key ?? path, labview: key === undefined ? 'DBL' : integers[key] ?? 'DBL' };
@@ -381,45 +389,86 @@ interface RowPosition {
 
 /** The number of times `text` stands in `bytes` at or after `from` and before `to`: the bytes outside that span are not read beyond the
  * one byte at `to` that ends a name, so a count costs the length of the span, whatever the size of the block. The next search starts one
- * byte after a find: a whole name cannot hold the start of another, since its own bytes are letters. A name that runs past `to`, or that the byte at `to` makes the start of a longer`r`n * one, is not found, so it is not counted; the function is exported for the assertions of its case. */
+ * byte after a find: a whole name cannot hold the start of another, since its own bytes are letters. A name that runs past `to`, or that the byte at `to` makes the start of a longer
+ * one, is not found, so it is not counted; the function is exported for the assertions of its case. */
 export function countName(bytes: Buffer, text: string, from: number, to: number): number {
   let count = 0;
   for (let at = findName(bytes, text, from, to); at >= 0; at = findName(bytes, text, at + 1, to)) count++;
   return count;
 }
 
-/** Checks that every label and enum item of a block is in the saved VI file, in listing order: in the block where the previous row
- * was found, at or after it, or in a later block. The label of a control or of a field found in one block between its two neighbouring rows
+/** Checks that every label and enum item of a block is in the saved VI file, in listing order: every block is searched in file order,
+ * each from the position after the last row found in that block, so a row found in a later block does not move the search of the rows after
+ * it out of the blocks before it. The label of a control or of a field found in one block between its two neighbouring rows
  * is also the only occurrence of its text between them: a listing names every label of the file once, so a second occurrence there is a label
  * the listing does not name.
  * Why this rule, measured on 17 December 2026 on the first `Reading.vi` built that day: its cluster of an entry carried a `reason` string
  * that `ChangeEntry` does not have (three strings), and the rows `after`, `reason` and `lines` of its block were all found in order, so the
  * check of the order alone passed, while `reason` stood twice between `after` and `lines` in the file; the corrected file holds it once.
  * The count reads the span between the two neighbouring rows and, beyond it, the one byte at the end of the span that decides whether
- * a name ending there is whole, so its cost is the length of that span (the widest on the 35 files: 2808 bytes, `entries` of `Change`);
- * the whole check of the 35 files took 23 milliseconds on the workstation that built them.
+ * a name ending there is whole, so its cost is the length of that span (the widest on the 39 files: 2808 bytes, `entries` of `Change`);
+ * the whole check of the 39 files took 42 milliseconds on the workstation that built them.
+ * Why every block keeps its own position, measured on 17 December 2026 on `Block.vi` (three blocks): its first block holds every label of
+ * the listing in the listing's order (`Block` 554, `kind` 1288, `rect` 2503, `font` 6588, `points` 7293, `colour` 8129, `bold` 8836,
+ * `rows` 9482) and its last block a copy of the names in the order of the cluster's elements, the elements of a nested cluster before the
+ * label of their cluster (`x` 74, `y` 81, `width` 89, `height` 100, `rect` 122, `points` 133, `colour` 168, `bold` 180, `font` 198,
+ * `rows` 209, `Block` 231). The label `x` of one character stands in the first block in a form the rule does not read (`24 22 78 84 24 01`;
+ * the length-prefixed form `01 78` stands in the last block only), so with one position for the whole file the search of `x` went to the
+ * last block and stayed there: `font` was found at 198, after the elements it owns, and the rows `points`, `colour`, `off`, `green`, `amber`,
+ * `red` and `bold` were reported not found after it (7 differences, exit 1, on a correct VI). With a position per block, the rows after
+ * `x` and `y` are found in the first block again, each after the one before it.
+ * A ring is read in one block, the block where its first item is found, and every other item of the ring after the one before it, in that
+ * block: so the order of the items is read in the file. The first item of a ring is looked for like a label: in every block of the file in file
+ * order, each from the position after the last row found in that block (measured on the 39 type VIs of 17 December 2026: every ring stands in the
+ * block that holds the label of the ring, after it, so no ring of a measured file is read in another block).
+ * The block where the first item is found is the block of the ring, the position of that block moves after the item, and every other item of the ring is
+ * looked for after the one before it in that block alone: an item found in another block is not read in its place. So a ring stored in a later
+ * block than its label, after the rows found there before it, is read in order there (case o of the tests builds such a file, with the ring after the rows
+ * that the block holds besides), and a ring in another order than its literal is refused in whichever block it stands (the same case builds a file whose
+ * first block holds the ring in the wrong order beside a last block that holds it in the order of the literal: refused, since the block of
+ * the label holds the first item of the ring after the label and is the block of the ring). A ring that stands in a later block before rows found
+ * there before it is not read: that block is searched from the position of those rows (the same case builds such a file: refused with the four items
+ * of the ring named), and a ring in an earlier block than its label is read in order there, after the rows found in that block (the same case builds
+ * such a file: no difference).
+ * Measured on `Banner.vi`: the nested
+ * ring of its colour holds `green`, `amber`, `red`, `off` in both blocks that name them, while the type `Colour` says `off`, `green`,
+ * `amber`, `red`; with the listing of the type, `item green` is not found after `item off`, and with the order of the file the listing
+ * differs from the type row by row. `EncodedFrame.vi` (`links`, `GET` for `Request`) and `Reading.vi` (the colour of its banner) carry
+ * the same fault.
  * The rule reads the label of a control or of a field whose two neighbouring rows are found in the same block, after the position of the
  * previous row and before the position of the next one; the first and the last row of a block have no such window. It does not read the
- * text of an enum item: measured on the 35 type VIs of 17 December 2026, an item stands twice between its neighbours in a correct file
- * (96 item rows, each found 2 times) while no field or control row of the 35 files stands more than once (0 rows). */
+ * text of an enum item: measured on the 39 type VIs of 17 December 2026, the text of an item stands twice between its neighbours in
+ * 72 of the 334 item rows and once in the other 262, while each of the 167 label rows with a window stands once (0 rows more). */
 export function checkFile(block: TypeBlock, file: string): string[] {
   const streams = viStreams(file);
   const differences: string[] = [];
   const found: (RowPosition | null)[] = [];
-  let stream = 0;
-  let position = 0;
+  const positions = streams.map(() => 0);  // in every block: the position after the last row found in that block, 0 until a row is found there
+  let ringStream = -1;  // the block of the ring being read, set by the first item of a ring that is found; -1 between two rings and when the first item of a ring is not found
   for (const row of block.rows) {
     let at = -1;
-    for (let s = stream; s < streams.length && at < 0; s++) {
-      at = findName(streams[s]!, row.text, s === stream ? position : 0);
-      if (at >= 0) stream = s;
+    let stream = -1;
+    if (row.kind === 'item' && ringStream >= 0) {
+      // An item after the first of its ring: after the item before it, in the block of the ring alone.
+      at = findName(streams[ringStream]!, row.text, positions[ringStream]!);
+      if (at >= 0) stream = ringStream;
+    } else {
+      // A label, or the first item of a ring: in every block of the file in file order, each from the position after the last row found in
+      // that block. The block where the first item of a ring is found is the block of the ring; its position is then set after the item,
+      // and the other items of the ring are read after the ones before them there.
+      if (row.kind !== 'item') ringStream = -1;
+      for (let s = 0; s < streams.length && at < 0; s++) {
+        at = findName(streams[s]!, row.text, positions[s]!);
+        if (at >= 0) stream = s;
+      }
     }
     if (at < 0) {
       differences.push(`${row.kind} ${row.text}: not found in ${file} after the previous row`);
       found.push(null);
       continue;
     }
-    position = at + 1;
+    positions[stream] = at + 1;
+    if (row.kind === 'item' && ringStream < 0) ringStream = stream;
     found.push({ stream, position: at });
   }
   for (let i = 1; i < block.rows.length - 1; i++) {
@@ -427,7 +476,7 @@ export function checkFile(block: TypeBlock, file: string): string[] {
     const own = found[i];
     const after = found[i + 1];
     if (!before || !own || !after || before.stream !== own.stream || after.stream !== own.stream) continue;
-    // The text of an enum item stands twice in a correct file (see above): the rule reads labels only.
+    // The text of an enum item may stand twice in a correct file (see above): the rule reads labels only.
     if (block.rows[i]!.kind === 'item') continue;
     const row = block.rows[i]!;
     const times = countName(streams[own.stream]!, row.text, before.position + 1, after.position);

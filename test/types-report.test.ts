@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -45,7 +45,7 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first eighteen clusters', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the twenty-two clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
@@ -55,8 +55,15 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
     'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
   ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 35);
-  assert.deepEqual(summary.slice(-8).map((line) => line.slice(0, line.indexOf(':'))), ['Banner', 'FrameBody', 'EncodedFrame', 'FrameFormat', 'Page', 'Links', 'Rect', 'Reading']);  // batch 3d: the eight type VIs of 17 December 2026, each checked against its file
+  assert.equal(summary.length, 39);
+  assert.deepEqual(summary.slice(-7).map((line) => line.slice(0, line.indexOf(':'))), ['Font', 'Block', 'Repository', 'Ref', 'Record', 'Lane', 'Order']);  // batch 3e: the seven type VIs of 17 December 2026, each checked against its file
+  const files = readdirSync(labview).filter((name) => name.endsWith('.vi')).sort();
+  assert.equal(files.length, 39);  // `Banner.vi`, `EncodedFrame.vi` and `Reading.vi` were withdrawn on 17 December 2026 (kept under test/fixtures as files of their faults) and `Handoff.vi` was not built
+  assert.deepEqual(files.filter((name) => /^(Banner|EncodedFrame|Reading|Handoff)\.vi$/.test(name)), []);
+  // The blocks of batch 3e were written by the lead from the type texts (the agent that listed the other VIs had reached its weekly limit), so they equal
+  // the expected listing by construction; the file check is their evidence, and a block written otherwise than the type is still refused:
+  const font = blockOf('Font').replace('item|off\nitem|green', 'item|green\nitem|off');
+  assert.deepEqual(checkReport(report.replace(blockOf('Font'), font), types).differences, ['Font: row 4: expected item off, the report says item green', 'Font: row 5: expected item green, the report says item off']);
   assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
   assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
@@ -77,6 +84,13 @@ test('j: the items of an enum are in the order of its literal, even when an earl
   assert.deepEqual(items('OrderState'), ['open', 'done', 'withdrawn']);
   assert.deepEqual(items('Request'), ['GET', 'links']);
   assert.deepEqual(items('Unit'), ['none', 'count', 'percent', 'degC', 'degF', 'W', 'GiB', 'MiB', 'GB', 'MB', 'Gbps', 'Mbps', 'GB/s', 'MB/s', 's', 'min', 'h', 'd', 'px']);
+  // a ring nested in a cluster keeps the order of its literal too: the compiler offers the union of its members sorted by internal ids, and the listing of a nested
+  // ring took that order (measured on 17 December 2026: the colour ring of `Font` was listed `green, amber, red, off`; the literal says `off, green, amber, red`)
+  assert.deepEqual(items('Font'), ['off', 'green', 'amber', 'red']);
+  assert.deepEqual(items('Block'), ['banner', 'health', 'group', 'links', 'change', 'off', 'green', 'amber', 'red']);
+  assert.deepEqual(items('Order'), ['open', 'done', 'withdrawn']);
+  assert.deepEqual(items('Lane'), ['idle', 'running', 'waiting', 'blocked', 'done']);
+  assert.deepEqual(items('Record'), ['open', 'merged', 'closed']);
   assert.deepEqual(checkReport(report, types, { viFolder: labview }).differences, []);
 });
 
@@ -90,6 +104,8 @@ test('k: a type the compiler gives the shape of an enum (a union of string liter
     const file = join(folder, 'index.ts');
     assert.ok(existsSync(file), 'the declaration file is written');
     assert.throws(() => loadTypes(file), { name: 'Error', message: 'Odd: an enum member other than a string literal' });
+    writeFileSync(join(folder, 'index.ts'), "const letters = ['a', 'b'] as const;\nexport type Odd = typeof letters[number];\nexport type Holder = { colour: Odd; text: string };\n");
+    assert.throws(() => loadTypes(file), { name: 'Error', message: 'Odd: an enum member other than a string literal' });  // a ring nested in a cluster is refused by the same rule, with the name of its type
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -109,7 +125,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '35 types, 0 differences');
+    assert.equal(lines.at(-1), '39 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
@@ -254,10 +270,9 @@ test('n: the file check refuses a label that stands twice between its neighbouri
   writeFileSync(file, fileOf(['Probe', 'reason', 'after', 'reason', 'lines']));
   assert.deepEqual(checkFile(probe, file), []);  // the window is the span between the neighbouring rows: a label before it is not read
   rmSync(file);
-  const reading = parseReport(report).find((b) => b.type === 'Reading')!;
+  const reading = parseReport(readFileSync(join(here, 'fixtures', 'Reading-listing.txt'), 'utf8'))[0]!;  // the listing of the corrected Reading.vi of 17 December 2026 as the agent gave it; that VI is no longer a type VI (case o says why)
   const fixture = join(here, 'fixtures', 'Reading-extra-field.vi');  // the first Reading.vi built on 17 December 2026: its entry cluster carried a `reason` string
   assert.deepEqual(checkFile(reading, fixture), [`field reason: found 2 times between field after and field lines in ${fixture}`]);
-  assert.deepEqual(checkFile(reading, join(labview, 'Reading.vi')), []);
   const twice = Buffer.from('a reason b reason!', 'latin1');  // the second `reason` starts at 11 and ends at 17; the byte at 17 is `!`
   const glued = Buffer.from('a reason b reasonX', 'latin1');  // the same positions, but a letter follows the second `reason`
   assert.equal(findName(twice, 'reason', 9, 18), 11);  // the search is bounded by its last argument: a name inside the span is found
@@ -271,6 +286,75 @@ test('n: the file check refuses a label that stands twice between its neighbouri
   assert.equal(countName(glued, 'reason', 9, 16), 0);  // a name that runs past the bound is outside the span and is never counted
   assert.equal(findName(Buffer.from('username', 'latin1'), 'name', 0), -1);  // a name is a whole word on both sides: never the end of a longer one
   assert.equal(findName(Buffer.from('value name!', 'latin1'), 'name', 0), 6);
+});
+
+test('o: the file check reads every block from its own position and a ring in the block of its first item (the measurements on Block.vi and on the first Banner.vi of 17 December 2026)', () => {
+  // Why a position per block, measured on `Block.vi` (three blocks): its first block holds every label in the order of the listing, its last block a copy of the names
+  // in the order of the cluster's elements. The label `x` of one character is read in the last block only (`01 78`; the first block holds it as `24 22 78 84 24 01`,
+  // a form the rule does not read), so one position for the whole file stayed in the last block after `x` and reported seven rows of the first block not found.
+  const block = { type: 'Block', rows: expectedRows('Block', types.get('Block')!) };
+  assert.deepEqual(checkFile(block, join(labview, 'Block.vi')), []);
+  const tagged = (text: string) => Buffer.concat([Buffer.from([4, 0x84, 0x22]), Buffer.from(text, 'latin1')]);
+  const pascal = (text: string) => Buffer.concat([Buffer.from([Buffer.from(text, 'latin1').length]), Buffer.from(text, 'latin1')]);
+  const xy = Buffer.from([0x24, 0x22, 0x78, 0x84, 0x24, 1, 0x24, 0x22, 0x79, 0x84, 0x24, 1]);  // `x` and `y` as the first block of Block.vi holds them
+  const firstOf = (colours: string[]) => Buffer.concat([  // the labels of the listing in its order; the items as length-prefixed strings
+    tagged('Block'), tagged('kind'), ...['banner', 'health', 'group', 'links', 'change'].map(pascal), tagged('group'), tagged('rect'), xy,
+    tagged('width'), tagged('height'), tagged('font'), tagged('points'), tagged('colour'), ...colours.map(pascal), tagged('bold'), tagged('rows'),
+  ]);
+  const last = Buffer.concat(['x', 'y', 'width', 'height', 'rect', 'points', 'off', 'green', 'amber', 'red', 'colour', 'bold', 'font', 'rows', 'Block'].map(pascal));
+  const folder = mkdtempSync(join(tmpdir(), 'ecosystem-ui-blocks-'));
+  try {
+    const two = join(folder, 'Block.vi');
+    writeFileSync(two, Buffer.concat([header, deflateSync(firstOf(['off', 'green', 'amber', 'red']), { level: 6 }), deflateSync(last, { level: 9 })]));
+    assert.deepEqual(checkFile(block, two), []);
+    const notFound = (file: string, names: string[]) => names.map((name) => `item ${name}: not found in ${file} after the previous row`);
+    const ringIn = (file: string, first: string[], second: string[]) => writeFileSync(file, Buffer.concat([  // the first block holds the labels and the first items; a second block holds the given names as length-prefixed strings
+      header, deflateSync(firstOf(first), { level: 6 }), deflateSync(Buffer.concat(second.map(pascal)), { level: 9 })]));
+    const later = join(folder, 'later-ring.vi');
+    ringIn(later, [], ['x', 'y', 'off', 'green', 'amber', 'red']);
+    assert.deepEqual(checkFile(block, later), []);  // a ring stored in a later block than its label is read there, in its order
+    const laterBefore = join(folder, 'later-ring-before.vi');
+    ringIn(laterBefore, [], ['off', 'green', 'amber', 'red', 'x', 'y']);
+    assert.deepEqual(checkFile(block, laterBefore), notFound(laterBefore, ['off', 'green', 'amber', 'red']));  // the ring stands in that block before rows found there before it: that block is searched from the position of those rows, so the ring is not read there
+    const laterWrong = join(folder, 'later-wrong-order.vi');
+    ringIn(laterWrong, [], ['x', 'y', 'green', 'amber', 'red', 'off']);
+    assert.deepEqual(checkFile(block, laterWrong), notFound(laterWrong, ['green', 'amber', 'red']));  // ... and in another order than its literal it is refused there
+    const earlierAfterLater = join(folder, 'earlier-ring-after-later-ring.vi');
+    const withoutKind = (colours: string[]) => Buffer.concat([  // the labels of the listing in its order and the colour ring after its label; the items of `kind` and the names `x`, `y` in no block
+      tagged('Block'), tagged('kind'), tagged('group'), tagged('rect'), xy, tagged('width'), tagged('height'), tagged('font'), tagged('points'), tagged('colour'),
+      ...colours.map(pascal), tagged('bold'), tagged('rows')]);
+    writeFileSync(earlierAfterLater, Buffer.concat([header, deflateSync(withoutKind(['off', 'green', 'amber', 'red']), { level: 6 }),
+      deflateSync(Buffer.concat(['banner', 'health', 'group', 'links', 'change', 'x', 'y'].map(pascal)), { level: 9 })]));
+    assert.deepEqual(checkFile(block, earlierAfterLater), []);  // the ring of `kind` is read in the later block, then the label `colour` and its ring in the first block: every block is searched from its own position, so the ring of `colour` is found in the first block after its label although the ring of `kind` was read in the later block
+    const beforeLabel = join(folder, 'ring-before-its-label.vi');
+    const ringWithoutLabel = (colours: string[]) => Buffer.concat([  // the labels and the items of the listing in its order with the colour ring where its label would stand; the names `x`, `y` and the label `colour` in the later block only
+      tagged('Block'), tagged('kind'), ...['banner', 'health', 'group', 'links', 'change'].map(pascal), tagged('group'), tagged('rect'), tagged('width'), tagged('height'),
+      tagged('font'), tagged('points'), ...colours.map(pascal), tagged('bold'), tagged('rows')]);
+    writeFileSync(beforeLabel, Buffer.concat([header, deflateSync(ringWithoutLabel(['off', 'green', 'amber', 'red']), { level: 6 }), deflateSync(Buffer.concat([pascal('x'), pascal('y'), tagged('colour')]), { level: 9 })]));
+    assert.deepEqual(checkFile(block, beforeLabel), []);  // the label `colour` is read in the later block and its ring in the first block after the rows read there
+    const partly = join(folder, 'ring-partly-in-both-blocks.vi');
+    ringIn(partly, ['green', 'amber', 'red'], ['x', 'y', 'off', 'green', 'amber', 'red']);  // the block of the label holds three items of the ring after the label, the later block the ring in order
+    assert.deepEqual(checkFile(block, partly), []);  // the block of the label holds the first item of the ring nowhere after the label: the ring is read in the later block, in order
+    const split = join(folder, 'split-ring.vi');
+    ringIn(split, ['off'], ['x', 'y', 'green', 'amber', 'red']);
+    assert.deepEqual(checkFile(block, split), notFound(split, ['green', 'amber', 'red']));  // the ring is read in the block of its first item: an item in another block is not read in its place
+    const one = join(folder, 'one-block.vi');
+    writeFileSync(one, Buffer.concat([header, deflateSync(firstOf(['off', 'green', 'amber', 'red']), { level: 6 })]));
+    assert.deepEqual(checkFile(block, one).map((line) => line.slice(0, line.indexOf(':'))), ['field x', 'field y']);  // without the last block the two labels of one character are not found
+    const wrongItems = join(folder, 'wrong-items.vi');
+    writeFileSync(wrongItems, Buffer.concat([header, deflateSync(firstOf(['green', 'amber', 'red', 'off']), { level: 6 }), deflateSync(last, { level: 9 })]));
+    assert.deepEqual(checkFile(block, wrongItems).map((line) => line.slice(0, line.indexOf(':'))), ['item green', 'item amber', 'item red']);  // a ring in another order than its literal is named, although its items all stand in the file after `colour`
+    // The same fault in a real file: the first `Banner.vi` holds its colour ring as `green, amber, red, off` (byte positions 3152, 3158, 3164, 3168 of its big block) while
+    // the literal of `Colour` says `off, green, amber, red`. The listing of the type names the three rows out of order; the listing of the file passes.
+    const banner = { type: 'Banner', rows: expectedRows('Banner', types.get('Banner')!) };
+    const bannerFile = join(here, 'fixtures', 'Banner-wrong-item-order.vi');
+    assert.deepEqual(checkFile(banner, bannerFile), ['green', 'amber', 'red'].map((name) => `item ${name}: not found in ${bannerFile} after the previous row`));
+    const built: Record<string, string> = { off: 'green', green: 'amber', amber: 'red', red: 'off' };  // each item of the ring as the file holds it in its place
+    const asBuilt = { ...banner, rows: banner.rows.map((row) => row.kind === 'item' ? { ...row, text: built[row.text] ?? row.text } : row) };
+    assert.deepEqual(checkFile(asBuilt, bannerFile), []);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('g: a nested type lists the fields of its clusters and the items of its enums in order', () => {
