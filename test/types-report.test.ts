@@ -57,6 +57,7 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
   assert.equal(summary.length, 41);
   // batch 3e: the seven type VIs of 17 December 2026, each checked against its file: the seven names in their order, then the two names of the VIs rebuilt on 17 December 2026
+  // (the second assertion below compares `summary.slice(-2)` with `Banner` and `Reading`);
   assert.deepEqual(summary.slice(-9, -2).map((line) => line.slice(0, line.indexOf(':'))), ['Font', 'Block', 'Repository', 'Ref', 'Record', 'Lane', 'Order']);
   assert.deepEqual(summary.slice(-2).map((line) => line.slice(0, line.indexOf(':'))), ['Banner', 'Reading']);  // the last two blocks of the listing are the two rebuilt VIs
   const files = readdirSync(labview).filter((name) => name.endsWith('.vi')).sort();
