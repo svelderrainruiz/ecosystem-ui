@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import ts from 'typescript';
-import { adler32, checkReport, expectedRows, findName, INTEGER_FIELDS, type IntegerTable, loadTypes, main, parseReport, type Shape, shapeOf, viStreams } from '../src/types-report.ts';
+import { adler32, checkFile, checkReport, countName, expectedRows, findName, INTEGER_FIELDS, type IntegerTable, loadTypes, main, parseReport, type Shape, shapeOf, viStreams } from '../src/types-report.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const labview = join(here, '..', 'labview');
@@ -45,7 +45,7 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first ten clusters', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first eighteen clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
@@ -55,7 +55,8 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
     'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
   ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 27);
+  assert.equal(summary.length, 35);
+  assert.deepEqual(summary.slice(-8).map((line) => line.slice(0, line.indexOf(':'))), ['Banner', 'FrameBody', 'EncodedFrame', 'FrameFormat', 'Page', 'Links', 'Rect', 'Reading']);  // batch 3d: the eight type VIs of 17 December 2026, each checked against its file
   assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
   assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
@@ -108,7 +109,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '27 types, 0 differences');
+    assert.equal(lines.at(-1), '35 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
@@ -239,6 +240,37 @@ test('f: the file check reads the compressed blocks of a VI file and names a tex
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('n: the file check refuses a label that stands twice between its neighbouring rows (the fault of the first Reading.vi of 17 December 2026)', () => {
+  const tagged = (text: string) => Buffer.concat([Buffer.from([4, 0x84, 0x22]), Buffer.from(text, 'latin1')]);
+  const fileOf = (labels: string[]) => Buffer.concat([header, deflateSync(Buffer.concat(labels.map(tagged)), { level: 6 })]);
+  const probe = parseReport('type|Probe\ncontrol|Probe|Cluster\nfield|after|String\nfield|reason|String\nfield|lines|String\nend\n')[0]!;
+  const file = join(tmpdir(), 'Probe.vi');
+  writeFileSync(file, fileOf(['Probe', 'after', 'reason', 'reason', 'lines']));
+  assert.deepEqual(checkFile(probe, file), [`field reason: found 2 times between field after and field lines in ${file}`]);  // the order of the rows is kept: the count names the extra label
+  writeFileSync(file, fileOf(['Probe', 'after', 'reason', 'lines']));
+  assert.deepEqual(checkFile(probe, file), []);
+  writeFileSync(file, fileOf(['Probe', 'reason', 'after', 'reason', 'lines']));
+  assert.deepEqual(checkFile(probe, file), []);  // the window is the span between the neighbouring rows: a label before it is not read
+  rmSync(file);
+  const reading = parseReport(report).find((b) => b.type === 'Reading')!;
+  const fixture = join(here, 'fixtures', 'Reading-extra-field.vi');  // the first Reading.vi built on 17 December 2026: its entry cluster carried a `reason` string
+  assert.deepEqual(checkFile(reading, fixture), [`field reason: found 2 times between field after and field lines in ${fixture}`]);
+  assert.deepEqual(checkFile(reading, join(labview, 'Reading.vi')), []);
+  const twice = Buffer.from('a reason b reason!', 'latin1');  // the second `reason` starts at 11 and ends at 17; the byte at 17 is `!`
+  const glued = Buffer.from('a reason b reasonX', 'latin1');  // the same positions, but a letter follows the second `reason`
+  assert.equal(findName(twice, 'reason', 9, 18), 11);  // the search is bounded by its last argument: a name inside the span is found
+  assert.equal(findName(twice, 'reason', 9, 17), 11);  // a name ending at the bound stands when the byte there is not a letter (`!`)
+  assert.equal(findName(glued, 'reason', 9, 17), -1);  // and is the start of a longer name when it is one (`reasonX`), so it is not found
+  assert.equal(findName(glued, 'reason', 9, 16), -1);  // a name that runs past the bound is outside the span
+  assert.equal(findName(twice, 'reason', 9), 11);
+  assert.equal(countName(twice, 'reason', 0, 18), 2);  // a count reads the span it is given: both names of the buffer
+  assert.equal(countName(twice, 'reason', 9, 17), 1);  // the name ending at the bound is counted when the byte there ends it
+  assert.equal(countName(glued, 'reason', 9, 17), 0);  // and not when it is the start of a longer name
+  assert.equal(countName(glued, 'reason', 9, 16), 0);  // a name that runs past the bound is outside the span and is never counted
+  assert.equal(findName(Buffer.from('username', 'latin1'), 'name', 0), -1);  // a name is a whole word on both sides: never the end of a longer one
+  assert.equal(findName(Buffer.from('value name!', 'latin1'), 'name', 0), 6);
 });
 
 test('g: a nested type lists the fields of its clusters and the items of its enums in order', () => {

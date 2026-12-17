@@ -3,7 +3,8 @@
 // cluster in order and the items of an enum in order. The expected listing is derived from the type files themselves
 // (the TypeScript compiler reads `types/index.ts`); nothing is written a second time by hand.
 // With `--vi <folder>` the script also checks each listing against the saved VI file: every label and enum item of the
-// listing must be found in the file's compressed blocks, in listing order. The VI format is not published by NI, so this is a
+// listing must be found in the file's compressed blocks, in listing order, and a row must be the only occurrence of its text between the
+// rows before and after it. The VI format is not published by NI, so this is a
 // presence check of the names, not a parse of the data types; the data types are LabVIEW's own reading of the file. The rules
 // of the file check are `viStreams` and `findName` below; their limits are named in the README.
 
@@ -324,10 +325,15 @@ export function viStreams(file: string): Buffer[] {
 
 const wordChar = /[A-Za-z0-9_]/;
 
-/** The first position at or after `from` where `needle` stands as a whole word: the byte after it, and when `bothSides` is set
- * the byte before it too, is not a letter, a digit or an underscore; -1 when there is none. */
-function firstStanding(bytes: Buffer, needle: Buffer, from: number, bothSides: boolean): number {
-  for (let at = bytes.indexOf(needle, from); at >= 0; at = bytes.indexOf(needle, at + 1)) {
+/** The first position at or after `from`, and before `until` (the end of the bytes by default), where `needle` stands as a whole
+ * word: the byte after it, and when `bothSides` is set the byte before it too, is not a letter, a digit or an underscore; -1 when there
+ * is none. A name that would run past `until` is outside the span. A name that ends at `until` is decided by the byte there, when the
+ * bytes hold one (the first byte of what follows the span): a letter, a digit or an underscore makes it the start of a longer name.
+ * At the end of the bytes themselves there is no byte after the name, and the name stands. */
+function firstStanding(bytes: Buffer, needle: Buffer, from: number, bothSides: boolean, until = bytes.length): number {
+  const span = bytes.subarray(0, until);
+  for (let at = span.indexOf(needle, from); at >= 0; at = span.indexOf(needle, at + 1)) {
+    if (at + needle.length > until) break;
     const after = bytes[at + needle.length];
     if (after !== undefined && wordChar.test(String.fromCharCode(after))) continue;
     if (bothSides) {
@@ -350,35 +356,84 @@ function firstStanding(bytes: Buffer, needle: Buffer, from: number, bothSides: b
  * another text. The item `GB` stands as a length-prefixed string at one place and, seventeen bytes later, as a whole word
  * inside `GB/s`; a rule that took the whole-word form first put the position of `GB` on the later copy, after which the items
  * `G`, `A`, `R` and `N` of the next enum were reported not found (4 differences, exit 1) on a correct VI. A longer name is
- * found as itself. In every form the byte after the name is not a letter, a digit or an underscore: a name is a whole word,
- * never the start of a longer one. */
-export function findName(bytes: Buffer, text: string, from: number): number {
+ * found as itself. In every form the byte before the name and the byte after it are not a letter, a digit or an underscore: a name is a
+ * whole word, never the start nor the end of a longer one (`name` is not read inside `username`; measured on the 35 type VIs of
+ * 17 December 2026, the rule on both sides leaves the report at `35 types, 0 differences`). `until` bounds the search: a name at or
+ * after it is not found, and neither is one that would run past it; a name ending at `until` is a whole name only when the byte there is
+ * not a letter, a digit or an underscore, so a count over a span of the bytes reads the one byte that follows the span and no byte more. */
+export function findName(bytes: Buffer, text: string, from: number, until = bytes.length): number {
   const chars = Buffer.from(text, 'utf8');
   if (chars.length === 0 || chars.length > 255) return -1;
   const start = Math.max(0, from);
-  if (chars.length > 3) return firstStanding(bytes, chars, start, false);
-  const prefixed = firstStanding(bytes, Buffer.concat([Buffer.from([chars.length]), chars]), start, false);
+  if (chars.length > 3) return firstStanding(bytes, chars, start, true, until);
+  const prefixed = firstStanding(bytes, Buffer.concat([Buffer.from([chars.length]), chars]), start, false, until);
   if (chars.length === 1) return prefixed;
-  const plain = firstStanding(bytes, chars, start, true);
+  const plain = firstStanding(bytes, chars, start, true, until);
   const found = [prefixed, plain].filter((at) => at >= 0);
   return found.length === 0 ? -1 : Math.min(...found);
 }
 
+/** Where a row of a block was found in the saved VI file: the decompressed block and the position in it. */
+interface RowPosition {
+  stream: number;
+  position: number;
+}
+
+/** The number of times `text` stands in `bytes` at or after `from` and before `to`: the bytes outside that span are not read beyond the
+ * one byte at `to` that ends a name, so a count costs the length of the span, whatever the size of the block. The next search starts one
+ * byte after a find: a whole name cannot hold the start of another, since its own bytes are letters. A name that runs past `to`, or that the byte at `to` makes the start of a longer`r`n * one, is not found, so it is not counted; the function is exported for the assertions of its case. */
+export function countName(bytes: Buffer, text: string, from: number, to: number): number {
+  let count = 0;
+  for (let at = findName(bytes, text, from, to); at >= 0; at = findName(bytes, text, at + 1, to)) count++;
+  return count;
+}
+
 /** Checks that every label and enum item of a block is in the saved VI file, in listing order: in the block where the previous row
- * was found, at or after it, or in a later block. */
+ * was found, at or after it, or in a later block. The label of a control or of a field found in one block between its two neighbouring rows
+ * is also the only occurrence of its text between them: a listing names every label of the file once, so a second occurrence there is a label
+ * the listing does not name.
+ * Why this rule, measured on 17 December 2026 on the first `Reading.vi` built that day: its cluster of an entry carried a `reason` string
+ * that `ChangeEntry` does not have (three strings), and the rows `after`, `reason` and `lines` of its block were all found in order, so the
+ * check of the order alone passed, while `reason` stood twice between `after` and `lines` in the file; the corrected file holds it once.
+ * The count reads the span between the two neighbouring rows and, beyond it, the one byte at the end of the span that decides whether
+ * a name ending there is whole, so its cost is the length of that span (the widest on the 35 files: 2808 bytes, `entries` of `Change`);
+ * the whole check of the 35 files took 23 milliseconds on the workstation that built them.
+ * The rule reads the label of a control or of a field whose two neighbouring rows are found in the same block, after the position of the
+ * previous row and before the position of the next one; the first and the last row of a block have no such window. It does not read the
+ * text of an enum item: measured on the 35 type VIs of 17 December 2026, an item stands twice between its neighbours in a correct file
+ * (96 item rows, each found 2 times) while no field or control row of the 35 files stands more than once (0 rows). */
 export function checkFile(block: TypeBlock, file: string): string[] {
   const streams = viStreams(file);
   const differences: string[] = [];
+  const found: (RowPosition | null)[] = [];
   let stream = 0;
   let position = 0;
   for (const row of block.rows) {
-    let found = -1;
-    for (let s = stream; s < streams.length && found < 0; s++) {
-      found = findName(streams[s]!, row.text, s === stream ? position : 0);
-      if (found >= 0) stream = s;
+    let at = -1;
+    for (let s = stream; s < streams.length && at < 0; s++) {
+      at = findName(streams[s]!, row.text, s === stream ? position : 0);
+      if (at >= 0) stream = s;
     }
-    if (found < 0) { differences.push(`${row.kind} ${row.text}: not found in ${file} after the previous row`); continue; }
-    position = found + 1;
+    if (at < 0) {
+      differences.push(`${row.kind} ${row.text}: not found in ${file} after the previous row`);
+      found.push(null);
+      continue;
+    }
+    position = at + 1;
+    found.push({ stream, position: at });
+  }
+  for (let i = 1; i < block.rows.length - 1; i++) {
+    const before = found[i - 1];
+    const own = found[i];
+    const after = found[i + 1];
+    if (!before || !own || !after || before.stream !== own.stream || after.stream !== own.stream) continue;
+    // The text of an enum item stands twice in a correct file (see above): the rule reads labels only.
+    if (block.rows[i]!.kind === 'item') continue;
+    const row = block.rows[i]!;
+    const times = countName(streams[own.stream]!, row.text, before.position + 1, after.position);
+    if (times !== 1) {
+      differences.push(`${row.kind} ${row.text}: found ${times} times between ${block.rows[i - 1]!.kind} ${block.rows[i - 1]!.text} and ${block.rows[i + 1]!.kind} ${block.rows[i + 1]!.text} in ${file}`);
+    }
   }
   return differences;
 }
