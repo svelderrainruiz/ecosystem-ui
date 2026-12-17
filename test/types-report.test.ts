@@ -45,7 +45,7 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first six clusters', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first ten clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
@@ -55,7 +55,7 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
     'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
   ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 23);
+  assert.equal(summary.length, 27);
   assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
   assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
@@ -108,7 +108,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '23 types, 0 differences');
+    assert.equal(lines.at(-1), '27 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
@@ -208,7 +208,7 @@ test('l: an integer field is keyed by the name of its own type and a record with
   const keysOf = (shape: Shape, prefix: string): string[] => shape.kind === 'record'  // the key of every number field of a shape, in order
     ? shape.fields.flatMap((f) => keysOf(f.shape, `${prefix}.${f.name}`)) : shape.kind === 'number' ? [shape.key] : [];
   const synthShape = shapeOf(checker.getDeclaredTypeOfSymbol(exportsOf.find((s) => s.getName() === 'Synth')!), checker, 'Synth');
-  assert.deepEqual(keysOf(synthShape, 'Synth'), ['Synth.picked.seconds', 'Synth.cond.seconds', 'Synth.k.seconds', 'Inner.seconds']);  // the reason, apart from the table: a record without a declaration of the type set gives its field the path as its key in the sha (had a name been read for any of the three, the key would be that name, as Pick.seconds was before the rule, and this assertion would fail); a record without a declaration of the type set gives its field the path as its key in the shape, never a name (not even the library's `Pick`); the declared record behind the alias chain gives Inner.seconds
+  assert.deepEqual(keysOf(synthShape, 'Synth'), ['Synth.picked.seconds', 'Synth.cond.seconds', 'Synth.k.seconds', 'Inner.seconds']);  // a record without a declaration of the type set gives its field the path as its key in the shape, never a name (not even the library's `Pick`); the declared record behind the alias chain gives Inner.seconds
   assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32' }), ['I32', 'DBL']);  // a record behind a generic form used directly, as the type of a property: the nested record is keyed by its own name, the field of the generic form by the name of its declaration
   assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32', 'Wrap.seconds': 'I32' }), ['I32', 'I32']);
 });

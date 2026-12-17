@@ -151,8 +151,9 @@ function ownerOf(type: ts.Type): string | undefined {
   if (!declaration) return undefined;
   if (ts.isInterfaceDeclaration(declaration)) return declaration.name.text;
   const holder = declaration.parent;
-  if (ts.isMappedTypeNode(declaration)) return undefined;  // a mapped type carries no declaration name of the type set: the alias that holds it (the library's Pick, or one of the type set) does not name the record
-  if (ts.isTypeLiteralNode(declaration) && ts.isTypeAliasDeclaration(holder)) return holder.name.text;  // a type literal held by an alias; a literal the compiler builds for a conditional type has another holder, so it is not a declaration of the type set
+  // a mapped type carries no declaration name of the type set: the alias that holds it (the library's Pick, or one of the type set) does not name the record
+  if (ts.isMappedTypeNode(declaration)) return undefined;
+  if (ts.isTypeLiteralNode(declaration) && ts.isTypeAliasDeclaration(holder)) return holder.name.text;  // a type literal held by an alias; a mapped type held by an alias (Pick, of the library) or a literal the compiler builds for a conditional type is not a declaration of the type set
   return undefined;
 }
 
