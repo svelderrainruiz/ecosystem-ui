@@ -1,11 +1,11 @@
 // The regression cases of the frame grammar, ported from the gateway's tests (tools/ecosystem-dx-gui/tests/Program.cs, cases a to f),
-// plus the parser's own cases: the value segments, the health row with changes, a wrapped row and a frame of the panel's form built by `frameText`.
+// plus the parser's own cases: the value segments, the health row with changes, a wrapped row, a frame of the panel's form built by `frameText` and the state segment (not an entry).
 // `npm test` runs every case with one command (node --test "test/*.test.ts"); the exit code is 0 when every case passes.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decodeFrame, frameText } from '../src/format.ts';
-import { joinWrapped, parseBody, parseEntry, parseFrameText, parseHealth, parseReading, splitFact, stateOf } from '../src/parse.ts';
+import { joinWrapped, parseBody, parseFact, parseEntry, parseFrameText, parseHealth, parseReading, splitFact, stateOf } from '../src/parse.ts';
 import { readingDate, secondsBetween } from '../src/time.ts';
 
 const NOW = '2026-12-17T08:05:05+01:00';
@@ -26,7 +26,7 @@ test('a: a name without description keeps its last character', () => {
   const memory = r.facts[0];
   assert.ok(memory);
   assert.equal(memory.state, 'G');
-  assert.equal(memory.entries.length, 2);
+  assert.equal(memory.entries.length, 1);
   assert.equal(memory.entries[0]?.limit.value, 90);
 });
 
@@ -150,7 +150,7 @@ test('h: a wrapped row is one fact (the continuation joins its row)', () => {
   assert.equal(joinWrapped(rows)[0], rows[0] + ' ' + row.slice(cut).trimStart());
   const r = reading('A \nwhy\n' + TAKEN + '\n' + rows.join('\n') + '\n');
   assert.equal(r.lines.length, 1);
-  assert.equal(r.facts[0]?.entries.length, 2);
+  assert.equal(r.facts[0]?.entries.length, 1);
   assert.equal(r.facts[0]?.entries[0]?.quantity.text, row.slice('workstation | note: '.length, row.length - '; green'.length));
   assert.equal(r.facts[0]?.state, 'G');
 });
@@ -224,6 +224,31 @@ test('i: a frame of the panel\'s form, built by frameText, parses into its facts
   assert.deepEqual(later.age, { seconds: 40, limitSeconds: 30, state: 'A' });
   assert.equal(later.stale, false);
   assert.equal(parseFrameText(frame, '2026-12-18T00:00:10+01:00').banner.taken, '2026-12-17T08:05:00+01:00');
+});
+
+test('k: the state segment of a value is not an entry (open point 7)', () => {
+  const age = { seconds: 0, limitSeconds: 0, state: 'N' } as const;
+  const memory = splitFact('workstation | memory: 3.3 / 61 GiB used (5 %; limit 90 %); 57.2 GiB free; amber (older than 26 h)');
+  assert.ok(memory);
+  const fact = parseFact(memory, '2026-12-17T08:05:00+01:00', { ...age });
+  assert.equal(fact.state, 'A');
+  assert.deepEqual(fact.entries.map((e) => e.key), ['used', 'free']);
+  const cpu = splitFact('workstation | cpu: 54 degC (limit 85); green');
+  assert.ok(cpu);
+  const cpuFact = parseFact(cpu, '2026-12-17T08:05:00+01:00', { ...age });
+  assert.equal(cpuFact.state, 'G');
+  assert.equal(cpuFact.entries.length, 1);
+  assert.equal(cpuFact.entries[0]?.limit.value, 85);
+  const onlyState = splitFact('workstation | note: green');
+  assert.ok(onlyState);
+  const note = parseFact(onlyState, '2026-12-17T08:05:00+01:00', { ...age });
+  assert.equal(note.state, 'G');
+  assert.equal(note.entries.length, 0);
+  const load = splitFact('workstation | load: 0.41; 2 running');
+  assert.ok(load);
+  const loadFact = parseFact(load, '2026-12-17T08:05:00+01:00', { ...age });
+  assert.equal(loadFact.state, 'N');
+  assert.equal(loadFact.entries.length, 2);
 });
 
 test('j: the time helpers follow the time rule', () => {

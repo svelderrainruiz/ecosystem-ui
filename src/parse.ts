@@ -143,18 +143,24 @@ export function parseEntry(text: string): Entry {
   return { key: keyOf(text), quantity, limit: lim };
 }
 
-/** The state of a value: the state word its last segment starts with (`green`, `amber (older than 26 h)`, `red (result failed)`); 'N' when the value states no state word (not read, or a row that states none). */
-export function stateOf(value: string): State {
-  const segments = splitSegments(value);
-  const last = segments[segments.length - 1] ?? '';
-  const word = last.split(/[\s(]/)[0] ?? '';
+/** The state a value segment states by its first word (`green`, `amber (older than 26 h)`, `red (result failed)`); 'N' when it starts with another word. */
+export function segmentState(segment: string): State {
+  const word = segment.split(/[\s(]/)[0] ?? '';
   return STATE_OF[word.toLowerCase()] ?? 'N';
 }
 
-/** A fact record from the parts of its row; the time and the age are the reading's (every fact of a reading shares them). */
+/** The state of a value: the state its last segment states; 'N' when that segment states none (not read, or a row that states none). */
+export function stateOf(value: string): State {
+  const segments = splitSegments(value);
+  return segmentState(segments[segments.length - 1] ?? '');
+}
+
+/** A fact record from the parts of its row; the time and the age are the reading's (every fact of a reading shares them). The last segment of the value is the fact's state when it states one (`; green`); it is not an entry (open point 7). */
 export function parseFact(parts: SplitFact, taken: TimeStamp, age: Age): Fact {
-  const entries: Entry[] = splitSegments(parts.value).map(parseEntry);
-  return { group: parts.group, name: parts.name, description: parts.description, entries, state: stateOf(parts.value), taken, age };
+  const segments = splitSegments(parts.value);
+  const state = segmentState(segments[segments.length - 1] ?? '');
+  const entries: Entry[] = (state === 'N' ? segments : segments.slice(0, -1)).map(parseEntry);
+  return { group: parts.group, name: parts.name, description: parts.description, entries, state, taken, age };
 }
 
 const HEALTH = /^facts read (\d+) of (\d+) groups \| (\d+(?:\.\d+)?) seconds \| facts script exit (-?\d+)(?: \| change: (.*))?$/;

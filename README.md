@@ -20,7 +20,7 @@ Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-R
 | `src/time.ts` | the time rule as functions: `secondsOfDay`, `timeOf`, `dateOf`, `stampOf`, `secondsBetween`, `readingDate`, `normalizeStamp` |
 | `src/parse.ts` | the parser: `splitFact`, `parseBody`, `parseLine`, `parseEntry`, `parseFact`, `parseHealth`, `parseChange`, `parseReading`, `parseFrameText` |
 | `src/index.ts` | one import for a client |
-| `test/parse.test.ts` | the 10 cases of `npm test`; case i builds its frame with `frameText` (the live frame of the panel holds host facts and stays in the private repository) |
+| `test/parse.test.ts` | the 11 cases of `npm test`; case i builds its frame with `frameText` (the live frame of the panel holds host facts and stays in the private repository) |
 
 44 named types: 12 enums, 4 string types and 28 record forms (26 declared records, one of them the generic `Read<T>`, plus its two concrete aliases `ReadFact` and `ReadChange`).
 
@@ -84,10 +84,10 @@ git clone https://github.com/svelderrainruiz/ecosystem-ui.git
 cd ecosystem-ui
 npm install --ignore-scripts      # once: installs the two development dependencies, typescript and @types/node (the test file's imports of node:test)
 npm run typecheck                  # tsc --noEmit -p tsconfig.json, strict; exit 0 = the types, the example, the parser and the tests agree
-npm test                          # node --test "test/*.test.ts"; exit 0 = the 10 cases pass
+npm test                          # node --test "test/*.test.ts"; exit 0 = the 11 cases pass
 ```
 
-Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, installed inside this directory; `node_modules` is ignored by git). Node.js 24 runs the `.ts` files directly, so every import carries the `.ts` extension (`allowImportingTsExtensions`). Measured 17 December 2026: type-check exit 0 with 9 type files, the example, 4 source files and the test file; `npm test` exit 0 with 10 of 10 cases; a wrong state literal (`'X'`) is rejected (`TS2322`).
+Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, installed inside this directory; `node_modules` is ignored by git). Node.js 24 runs the `.ts` files directly, so every import carries the `.ts` extension (`allowImportingTsExtensions`). Measured 17 December 2026: type-check exit 0 with 9 type files, the example, 4 source files and the test file; `npm test` exit 0 with 11 of 11 cases; a wrong state literal (`'X'`) is rejected (`TS2322`).
 
 ## The parser (phase 1b, UI-REQ-006)
 
@@ -108,7 +108,7 @@ Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, ins
 ### Rules of the parser itself (open point 6)
 
 - A value is split on `;` outside parentheses (a parenthesis may hold its own: `(5 %; limit 90 %)`). The last segment that starts with `green`, `amber` or `red` is the fact's state; a value without a state word has the state `N` (not read, or not stated).
-- An entry per segment. Its key is the last purely alphabetic word that is not a unit (`57.2 GiB free` gives `free`), else the first lower-case word of a segment of several words (`load 0.41` gives `load`), else '' (the segment is one quantity: `53 degC`). Its value is the first number written as a word (never a digit inside a word such as `Data1`, `word0` or `2026-12-17`), 0 when there is none; its unit is the unit word after the number (`%` is `percent`); a number with a letter attached (`476.9G`) has the unit `none`. The text of the segment is always kept.
+- An entry per value segment other than the state segment: the last segment of a value that states a state (`; green`, `; amber (older than 26 h)`) is the fact's state, not an entry (open point 7, fixed 17 December 2026). A segment's key is the last purely alphabetic word that is not a unit (`57.2 GiB free` gives `free`), else the first lower-case word of a segment of several words (`load 0.41` gives `load`), else '' (the segment is one quantity: `53 degC`). Its value is the first number written as a word (never a digit inside a word such as `Data1`, `word0` or `2026-12-17`), 0 when there is none; its unit is the unit word after the number (`%` is `percent`); a number with a letter attached (`476.9G`) has the unit `none`. The text of the segment is always kept.
 - A limit stated in the text (`limit 85`, `limit 90 %`) is a ceiling (`kind` `maximum`, the broken state `A`); the frame never states a floor. A segment without a limit has the limit of kind `none`.
 - The health row is `facts read N of M groups \| S seconds \| facts script exit N \| change: ...` (the gateway always writes the exit code). The change line has the forms of the facts script `dx-status.ps1` (ecosystem-ops): no change (with the time of the previous run), `N changed:` followed by `group \| name: before -> after` entries joined by ` ; `, a first run, or a history not written; the last two are `read` false with the text as the reason.
 - Not ported: the banner's decision (the gateway's `Decide`); the parser reads the state and the why that the gateway states.
@@ -121,9 +121,10 @@ Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, ins
 | g | the value segments: key, number, unit, limit, state |
 | h | a wrapped row is one fact |
 | i | a frame of the panel's form built by `frameText` (8192 bytes, 9 rows, 7 facts, 0 malformed lines, 6 of 6 groups, 5 seconds, exit 0, banner `A`): the length line and the padding, the entries, the age against `now`, and the date across midnight |
+| k | the state segment of a value is not an entry (open point 7): `; green` gives the state, a value of one state word has no entry, a value without a state word keeps every segment |
 | j | the time helpers, including the 20 seconds around midnight |
 
-Measured 17 December 2026: 10 of 10 cases pass (exit 0); with the name cut of `splitFact` reverted (the fault fixed in the gateway by 6aac416), 5 cases fail (exit 1).
+Measured 17 December 2026: 11 of 11 cases pass (exit 0); with the name cut of `splitFact` reverted (the fault fixed in the gateway by 6aac416), 5 cases fail (exit 1).
 
 ## Source and differences
 
@@ -137,4 +138,4 @@ This public repository is the home of the type set and the parser. The rest of t
 4. The units of the layout: physical pixels at the 150 % scaling (the draft) or logical units.
 5. Phase 1b: the parser of the frame into a `Reading` is done (17 December 2026); the page and the banner decision (the gateway's `Decide`) are open.
 6. The parser's own rules (above): the key of an entry, a stated limit as a ceiling, the state `N` of a value without a state word.
-7. A defect of the parser (found 17 December 2026): the state segment of a value (`; green`, `; amber (older than 26 h)`) is counted as an entry today (the key `green` with the value 0; `amber (older than 26 h)` gives the key `than` and the value 26 h). Proposed rule: an entry is a value segment other than the state segment; the state segment gives the state of the fact only.
+7. The state segment of a value as an entry (a defect found and fixed 17 December 2026): an entry is a value segment other than the state segment; the state segment gives the state of the fact only (case k).
