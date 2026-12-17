@@ -1,1 +1,140 @@
-# ecosystem-ui
+# ecosystem-ui: the type set and the parser of the official UI
+
+Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-REQ-001 to UI-REQ-008): TypeScript only. This repository holds the datatypes, one reference reading, the parser of the frame into a `Reading` (phase 1b) and their checks. No LabVIEW file exists here; phase 2 ports every type to a LabVIEW type definition (`.ctl`) named after it, once the design is agreed (UI-REQ-007).
+
+## What is here
+
+| File | Content |
+| --- | --- |
+| `types/vocabulary.ts` | 12 enums: the words of every value (state, colour, unit, limit kind, line kind, block kind, request, reference kind, lane state, order state, record state) |
+| `types/time.ts` | 4 string types under the time rule: `TimeStamp` (`YYYY-MM-DDTHH:MM:SS+HH:MM`), `TimeOfDay` (`HH:MM:SS+HH:MM`), `Date`, `Offset` |
+| `types/value.ts` | 10 records from one number to one row: `Quantity`, `Read<T>`, `Limit`, `Entry`, `Age`, `Fact`, `ChangeEntry`, `Change`, `Health`, `Line` |
+| `types/reading.ts` | `Banner`, `Reading`: what every technology shows |
+| `types/frame.ts` | `FrameBody`, `EncodedFrame`, `FrameFormat`: the frame on the wire and its constants |
+| `types/links.ts` | `Page`, `Links`: the documentation pages of the blocks |
+| `types/layout.ts` | `Rect`, `Font`, `Block`: the layout of a screen in pixels |
+| `types/ecosystem.ts` | `Repository`, `Ref`, `Record`, `Lane`, `Order`, `Handoff`: the objects of ecosystem beyond the facts (draft, open point 3) |
+| `types/index.ts` | every type from one entry, plus the two concrete `Read` forms: `ReadFact`, `ReadChange` |
+| `examples/reference-reading.ts` | a reading filled with the values of a frame of the status panel of 17 December 2026, 08:09:33+01:00 (the names of the host are replaced: runner `host-a`, disk `disk-0001`) |
+| `src/format.ts` | `FRAME_FORMAT` (8192 bytes, 4 digits, 210 columns, 15 s refresh, 30 s fresh), `frameText`, `decodeFrame`: the frame on the wire |
+| `src/time.ts` | the time rule as functions: `secondsOfDay`, `timeOf`, `dateOf`, `stampOf`, `secondsBetween`, `readingDate`, `normalizeStamp` |
+| `src/parse.ts` | the parser: `splitFact`, `parseBody`, `parseLine`, `parseEntry`, `parseFact`, `parseHealth`, `parseChange`, `parseReading`, `parseFrameText` |
+| `src/index.ts` | one import for a client |
+| `test/parse.test.ts` | the 10 cases of `npm test`; case i builds its frame with `frameText` (the live frame of the panel holds host facts and stays in the private repository) |
+
+44 named types: 12 enums, 4 string types and 28 record forms (26 declared records, one of them the generic `Read<T>`, plus its two concrete aliases `ReadFact` and `ReadChange`).
+
+## Portability rules (UI-REQ-004)
+
+Every type is one of: `string`, `boolean`, `number` (a field is a 64-bit real `DBL` or a 32-bit integer `I32` as its comment says), an enum (a union of string literals), a record of named required fields, or an array of one element type. No optional field, no `null`, `any` or `unknown`, no union other than an enum, no map with variable keys, no function in a data type, no generic beyond `ReadFact` and `ReadChange`.
+
+Two forms of absence (UI-REQ-005): a value that was to be read and was not is a `Read` record (`read` false, the default value, the reason); a rule that does not apply is the enum member `none` (a `Limit` of kind `none`).
+
+## LabVIEW mapping (UI-REQ-007: one `.ctl` per type, named by the TypeScript type)
+
+| TypeScript type | LabVIEW form | `.ctl` name |
+| --- | --- | --- |
+| `State`, `StateWord`, `Colour`, `Unit`, `LimitKind`, `LineKind`, `BlockKind`, `Request`, `RefKind`, `LaneState`, `OrderState`, `RecordState` | enum of strings (the literal is the wire value) | `State.ctl` ... `RecordState.ctl` |
+| `TimeStamp`, `TimeOfDay`, `Date`, `Offset` | string in the fixed format (one format VI per type) | `TimeStamp.ctl` ... `Offset.ctl` |
+| `Quantity` | cluster: DBL value, `Unit` enum, string text | `Quantity.ctl` |
+| `Limit` | cluster: `LimitKind` enum, DBL value, `Unit` enum, `State` enum (broken state) | `Limit.ctl` |
+| `Entry` | cluster: string key, `Quantity`, `Limit` | `Entry.ctl` |
+| `Age` | cluster: I32 seconds, I32 limit seconds, `State` enum | `Age.ctl` |
+| `Fact` | cluster: string group, string name, string description, array of `Entry`, `State` enum, `TimeStamp` string, `Age` | `Fact.ctl` |
+| `ChangeEntry` | cluster: three strings | `ChangeEntry.ctl` |
+| `Change` | cluster: `TimeStamp` string, I32 watched, I32 changed, array of `ChangeEntry` | `Change.ctl` |
+| `ReadFact` | cluster: boolean read, `Fact`, string reason | `ReadFact.ctl` |
+| `ReadChange` | cluster: boolean read, `Change`, string reason | `ReadChange.ctl` |
+| `Health` | cluster: I32 groups read, I32 groups total, DBL seconds, I32 exit code, `ReadChange` | `Health.ctl` |
+| `Line` | cluster: `LineKind` enum, string text, `ReadFact` | `Line.ctl` |
+| `Banner` | cluster: `State` enum, string why, `TimeStamp` string, `Colour` enum | `Banner.ctl` |
+| `Reading` | cluster: `Banner`, `Health`, array of `Line`, array of `Fact`, I32 malformed lines, `Age`, boolean stale | `Reading.ctl` |
+| `FrameBody` | cluster: `State` enum, string why, `TimeOfDay` string, string block | `FrameBody.ctl` |
+| `EncodedFrame` | cluster: `Request` enum, I32 bytes, I32 body length, string body | `EncodedFrame.ctl` |
+| `FrameFormat` | cluster: five I32 (bytes, length digits, fact columns, refresh seconds, fresh seconds) | `FrameFormat.ctl` |
+| `Page` | cluster: string name, string address, string group, boolean published, `TimeStamp` string | `Page.ctl` |
+| `Links` | cluster: array of `Page`, I32 answered, I32 total | `Links.ctl` |
+| `Rect` | cluster: four I32 (x, y, width, height) | `Rect.ctl` |
+| `Font` | cluster: I32 points, `Colour` enum, boolean bold | `Font.ctl` |
+| `Block` | cluster: `BlockKind` enum, string group, `Rect`, `Font`, I32 rows | `Block.ctl` |
+| `Repository` | cluster: string owner, string name | `Repository.ctl` |
+| `Ref` | cluster: `RefKind` enum, I32 number, string name, string commit | `Ref.ctl` |
+| `Record` | cluster: `Repository`, I32 number, string title, `RecordState` enum, string head, `TimeStamp` string | `Record.ctl` |
+| `Lane` | cluster: string id, string title, string model, string session, `LaneState` enum, `TimeStamp` string | `Lane.ctl` |
+| `Order` | cluster: string id, string from, string to, string subject, string authority, `TimeStamp` string, `OrderState` enum | `Order.ctl` |
+| `Handoff` | cluster: I32 issue, I64 comment identifier, I32 build, `TimeStamp` string, `Lane` | `Handoff.ctl` |
+
+## The frame and the set (UI-REQ-006)
+
+The frame is unchanged (8192 bytes, four digits of length, the body, space padding). The body's four header lines map to `FrameBody`; the block's rows map line by line:
+
+| Row of the block | Type |
+| --- | --- |
+| `group \| name (description): key value unit; key value unit; state` | `Fact` (one `Entry` per "key value unit" pair) |
+| `facts read N of M groups \| S seconds \| facts script exit N \| change: ...` | `Health` |
+| a line without the fact form | `Line` of kind `plain`; counted in `Reading.malformedLines` when it holds a ` \| ` (an empty name), kept and not counted otherwise (the caption line of the developer block) |
+| the stale banner of a reading older than 30 seconds | `Reading` with `stale` true and every row kept (PAN-REQ-008) |
+
+Groups seen in the frames of the status panel: `workstation`, `developer`, `ecosystem`, `records`, `orders`, `machine`, `models`, `docs` (the group is a `string`; an enum is open point 1).
+
+## Type-check (UI-REQ-008)
+
+```
+git clone https://github.com/svelderrainruiz/ecosystem-ui.git
+cd ecosystem-ui
+npm install --ignore-scripts      # once: installs the two development dependencies, typescript and @types/node (the test file's imports of node:test)
+npm run typecheck                  # tsc --noEmit -p tsconfig.json, strict; exit 0 = the types, the example, the parser and the tests agree
+npm test                          # node --test "test/*.test.ts"; exit 0 = the 10 cases pass
+```
+
+Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, installed inside this directory; `node_modules` is ignored by git). Node.js 24 runs the `.ts` files directly, so every import carries the `.ts` extension (`allowImportingTsExtensions`). Measured 17 December 2026: type-check exit 0 with 9 type files, the example, 4 source files and the test file; `npm test` exit 0 with 10 of 10 cases; a wrong state literal (`'X'`) is rejected (`TS2322`).
+
+## The parser (phase 1b, UI-REQ-006)
+
+`parseFrameText(frame, now)` turns the frame as the gateway sends it (8192 bytes) into a `Reading`; `parseReading(parseBody(body), now)` starts from the body. `now` is a `TimeStamp` (`YYYY-MM-DDTHH:MM:SS+HH:MM`): the frame carries the time of day of the reading only, so `now` gives its date (a reading whose time of day is later than the time of `now` belongs to the day before) and its age in seconds.
+
+### Rules shared with the gateway (`EcosystemDxGateway`, `tools/ecosystem-dx-gui/gateway/Program.cs` in the private repository ecosystem-ops)
+
+| Rule | Function | Twin in the gateway |
+| --- | --- | --- |
+| `group \| name (description): value` or `group \| name: value`; null when the line has no fact form | `splitFact` | `Reading.SplitFact` |
+| a row is a fact when the split gives a name and a value; the health row is kind `health`; any other row is kind `plain` with its reason | `parseLine` | `Reading.FromScriptOutput` |
+| a line with a ` \| ` that is neither the health row nor a fact is kept and counted (`malformedLines`); a line without any ` \| ` is kept and not counted | `parseReading` | `Reading.FromScriptOutput` |
+| a row longer than 210 characters continues on a line indented by four spaces; the parser joins the parts with one space | `joinWrapped` | `Reading.AppendWrapped` |
+| the body is four lines (state, why, `reading taken HH:MM:SS+HH:MM`) then the block, one row per line | `parseBody` | `Program.Frame` |
+| a stale reading: the why starts with `the reading is stale: N s old, older than M s`; every row is kept; the age is N seconds against M, state `A` | `parseReading` | `ReadingCache.Frame` |
+| the length line (four digits), the body and the space padding | `frameText`, `decodeFrame` | `Program.Frame` |
+
+### Rules of the parser itself (open point 6)
+
+- A value is split on `;` outside parentheses (a parenthesis may hold its own: `(5 %; limit 90 %)`). The last segment that starts with `green`, `amber` or `red` is the fact's state; a value without a state word has the state `N` (not read, or not stated).
+- An entry per segment. Its key is the last purely alphabetic word that is not a unit (`57.2 GiB free` gives `free`), else the first lower-case word of a segment of several words (`load 0.41` gives `load`), else '' (the segment is one quantity: `53 degC`). Its value is the first number written as a word (never a digit inside a word such as `Data1`, `word0` or `2026-12-17`), 0 when there is none; its unit is the unit word after the number (`%` is `percent`); a number with a letter attached (`476.9G`) has the unit `none`. The text of the segment is always kept.
+- A limit stated in the text (`limit 85`, `limit 90 %`) is a ceiling (`kind` `maximum`, the broken state `A`); the frame never states a floor. A segment without a limit has the limit of kind `none`.
+- The health row is `facts read N of M groups \| S seconds \| facts script exit N \| change: ...` (the gateway always writes the exit code). The change line has the forms of the facts script `dx-status.ps1` (ecosystem-ops): no change (with the time of the previous run), `N changed:` followed by `group \| name: before -> after` entries joined by ` ; `, a first run, or a history not written; the last two are `read` false with the text as the reason.
+- Not ported: the banner's decision (the gateway's `Decide`); the parser reads the state and the why that the gateway states.
+
+### The cases (`test/parse.test.ts`)
+
+| Case | What it proves |
+| --- | --- |
+| a to f | the gateway's six regression cases (`tools/ecosystem-dx-gui/tests/Program.cs`): the name without a description keeps its last character; a runner fact not read gives `R`; a line without fact form is kept and counted; the frame has its length line, body and padding; a stale reading keeps its rows; the health row carries the exit code and the change line once |
+| g | the value segments: key, number, unit, limit, state |
+| h | a wrapped row is one fact |
+| i | a frame of the panel's form built by `frameText` (8192 bytes, 9 rows, 7 facts, 0 malformed lines, 6 of 6 groups, 5 seconds, exit 0, banner `A`): the length line and the padding, the entries, the age against `now`, and the date across midnight |
+| j | the time helpers, including the 20 seconds around midnight |
+
+Measured 17 December 2026: 10 of 10 cases pass (exit 0); with the name cut of `splitFact` reverted (the fault fixed in the gateway by 6aac416), 5 cases fail (exit 1).
+
+## Source and differences
+
+This public repository is the home of the type set and the parser. The rest of the status panel (the gateway `EcosystemDxGateway`, the facts script `dx-status.ps1`, the LabVIEW panel and the frame of the live panel) stays in the private repository ecosystem-ops, where the same package lives as `tools/ecosystem-ui` and where every change is made first. Three differences between the two copies: the example names a runner `host-a` and a disk `disk-0001` in place of the names of the host; case i of the tests builds its frame with `frameText` in place of the frame of the live panel (it holds host facts); the pages named `PAN-REQ-...` are on the private wiki.
+
+## Open points (wiki: `Ecosystem-UI-requirements`)
+
+1. Group names as a `string` (the draft) or an enum.
+2. The LabVIEW form of a time stamp: a string in the fixed format (the draft) or a LabVIEW timestamp.
+3. The fields of `Repository`, `Ref`, `Record`, `Lane`, `Order` and `Handoff` against the live records.
+4. The units of the layout: physical pixels at the 150 % scaling (the draft) or logical units.
+5. Phase 1b: the parser of the frame into a `Reading` is done (17 December 2026); the page and the banner decision (the gateway's `Decide`) are open.
+6. The parser's own rules (above): the key of an entry, a stated limit as a ceiling, the state `N` of a value without a state word.
+7. A defect of the parser (found 17 December 2026): the state segment of a value (`; green`, `; amber (older than 26 h)`) is counted as an entry today (the key `green` with the value 0; `amber (older than 26 h)` gives the key `than` and the value 26 h). Proposed rule: an entry is a value segment other than the state segment; the state segment gives the state of the fact only.
