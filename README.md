@@ -16,6 +16,9 @@ Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-R
 | `types/ecosystem.ts` | `Repository`, `Ref`, `Record`, `Lane`, `Order`, `Handoff`: the objects of ecosystem beyond the facts (draft, open point 3) |
 | `types/index.ts` | every type from one entry, plus the two concrete `Read` forms: `ReadFact`, `ReadChange` |
 | `examples/reference-reading.ts` | a reading filled with the values of a frame of the status panel of 17 December 2026, 08:09:33+01:00 (the names of the host are replaced: runner `host-a`, disk `disk-0001`) |
+| `src/page.ts` | the page of a `Reading`: the layout of the blocks in pixels at 150 % (`layoutOf`) and the HTML document (`renderPage`), every state written as a word |
+| `src/page-cli.ts` | writes the page of a reading: `npm run page -- <frame file>` parses the frame text of the gateway and gives `out/page.html`; without a file, the page of the example reading is written |
+| `test/page.test.ts` | the six cases of the page: a row per fact with its state word, blocks on the screen without overlap, a reading larger than the screen keeps its blocks apart and its rows, a stale reading keeps its rows, a change that was not read shows its reason, escaped text |
 | `src/format.ts` | `FRAME_FORMAT` (8192 bytes, 4 digits, 210 columns, 15 s refresh, 30 s fresh), `frameText`, `decodeFrame`: the frame on the wire |
 | `src/time.ts` | the time rule as functions: `secondsOfDay`, `timeOf`, `dateOf`, `stampOf`, `secondsBetween`, `readingDate`, `normalizeStamp` |
 | `src/parse.ts` | the parser: `splitFact`, `parseBody`, `parseLine`, `parseEntry`, `parseFact`, `parseHealth`, `parseChange`, `parseReading`, `parseFrameText` |
@@ -140,3 +143,7 @@ This public repository is the home of the type set and the parser. The rest of t
 5. Phase 1b: the parser of the frame into a `Reading` is done (17 December 2026); the page and the banner decision (the gateway's `Decide`) are open.
 6. The parser's own rules (above): the key of an entry, a stated limit as a ceiling, the state `N` of a value without a state word.
 7. The state segment of a value as an entry (a defect found and fixed 17 December 2026): an entry is a value segment other than the state segment; the state segment gives the state of the fact only (case k).
+
+## The page (phase 1, item 5 of the lead's plan, 17 December 2026)
+
+`npm run page -- <frame file>` parses the frame text of the gateway into a reading (`src/parse.ts`) and writes `out/page.html`; without a file, the page of the example reading is written. The layout (`layoutOf`) places the banner, the health row, one block per group of the facts (stacked in four columns) and the block of the change at fixed positions in pixels on the reference screen of 2560 x 1440 pixels at the scaling of 150 % (open point 4, decided 2026-12-17). Every state is written as a word beside its colour (green, amber, red, not read), so the page reads without colour alone; a stale reading keeps every row and says so in its banner. The block of the change holds its entries, or its reason when the change was not read (UI-REQ-005). The six cases of `test/page.test.ts` run with `npm test`.
