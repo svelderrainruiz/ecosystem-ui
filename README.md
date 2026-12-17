@@ -25,9 +25,9 @@ Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-R
 | `src/index.ts` | one import for a client |
 | `test/parse.test.ts` | the 11 cases of `npm test`; case i builds its frame with `frameText` (the live frame of the panel holds host facts and stays in the private repository) |
 | `src/types-report.ts` | the report of the type VIs: `parseReport`, `loadTypes` (the shapes read from `types/index.ts` by the TypeScript compiler), `checkReport` (the listing against the types and, with `--vi`, against the saved files); `npm run types-report -- <report> [--vi <folder>]` |
-| `labview/Quantity.vi` | the first type VI (a cluster control `Quantity`), a LabVIEW 2026 file |
+| `labview/*.vi` | the type VIs, one per type, named by the type: `Quantity.vi` (a cluster control `Quantity`) and the four string types `TimeStamp.vi`, `TimeOfDay.vi`, `Date.vi`, `Offset.vi` (one string control each, labelled by the type), LabVIEW 2026 files |
 | `labview/type-report.txt` | the listing of the type VIs as LabVIEW gives it (one block per type) |
-| `test/types-report.test.ts` | the 9 cases of the report of the type VIs in `npm test`; case a reads `labview/Quantity.vi` |
+| `test/types-report.test.ts` | the 9 cases of the report of the type VIs in `npm test`; case a reads the five type VIs of `labview/` |
 
 44 named types: 12 enums, 4 string types and 28 record forms (26 declared records, one of them the generic `Read<T>`, plus its two concrete aliases `ReadFact` and `ReadChange`).
 
@@ -39,7 +39,7 @@ Two forms of absence (UI-REQ-005): a value that was to be read and was not is a 
 
 ## LabVIEW mapping (UI-REQ-007: one `.ctl` per type, named by the TypeScript type)
 
-The names of the column `.ctl` name are the type names. Until the `.ctl` route opens, each type is a type VI of the same name in `labview/` (the route decision of 17 December 2026, wiki `Ecosystem-UI-requirements`); `labview/Quantity.vi` is the first, a LabVIEW 2026 file built by LabVIEW's Nigel agent to the type text of `types/value.ts` (one cluster control `Quantity`). The VIs are binary files; `.gitattributes` marks `*.vi` binary. The listing of each VI's fields against its TypeScript type is the report of the next step.
+The names of the column `.ctl` name are the type names. Until the `.ctl` route opens, each type is a type VI of the same name in `labview/` (the route decision of 17 December 2026, wiki `Ecosystem-UI-requirements`); `labview/Quantity.vi` is the first, a LabVIEW 2026 file built by LabVIEW's Nigel agent to the type text of `types/value.ts` (one cluster control `Quantity`); the four string types of `types/time.ts` (`TimeStamp.vi`, `TimeOfDay.vi`, `Date.vi`, `Offset.vi`) followed on 17 December 2026, one string control each. The VIs are binary files; `.gitattributes` marks `*.vi` binary. The listing of each VI's fields against its TypeScript type is the report of the next step.
 
 | TypeScript type | LabVIEW form | `.ctl` name | Requirement | System requirement |
 | --- | --- | --- | --- | --- |

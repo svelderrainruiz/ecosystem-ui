@@ -13,7 +13,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const labview = join(here, '..', 'labview');
 const types = loadTypes(join(here, '..', 'types', 'index.ts'));
 const report = readFileSync(join(labview, 'type-report.txt'), 'utf8').replace(/\r\n/g, '\n');
-const quantity = report.slice(report.indexOf('type|Quantity'));
+/** The block of one type of the listing: from its `type` row to its `end` row. */
+function blockOf(name: string): string {
+  const start = report.indexOf(`type|${name}\n`);
+  assert.ok(start >= 0, `no block for ${name}`);
+  const end = report.indexOf('\nend', start);
+  return report.slice(start, end + '\nend'.length);
+}
+const quantity = blockOf('Quantity');
 const header = Buffer.from('RSRC\r\n\u0000\u0003LVINLBVW', 'latin1');
 
 /** A VI-like file in the form measured on LabVIEW 2026 files: the LabVIEW header; a first zlib block with the control's label as a
@@ -37,11 +44,20 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of Quantity matches its TypeScript type and the saved VI file', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity and the four string types', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
-  assert.equal(summary.length, 1);
-  assert.match(summary[0] ?? '', /^Quantity: matches \(3 fields, 19 items, file checked\)$/);
+  for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {
+    assert.deepEqual(expectedRows(name, types.get(name)!).map((r) => `${r.kind}|${r.text}|${r.dataType}`), [`control|${name}|String`]);
+  }
+  assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
+  assert.deepEqual(summary, [
+    'Quantity: matches (3 fields, 19 items, file checked)',
+    'TimeStamp: matches (0 fields, 0 items, file checked)',
+    'TimeOfDay: matches (0 fields, 0 items, file checked)',
+    'Date: matches (0 fields, 0 items, file checked)',
+    'Offset: matches (0 fields, 0 items, file checked)',
+  ]);
 });
 
 test('b: the expected listing of Quantity derives from the type: the control, three fields and the 19 items of the Unit in order', () => {
@@ -67,7 +83,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '1 types, 0 differences');
+    assert.equal(lines.at(-1), '5 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
