@@ -169,6 +169,11 @@ test('l: an integer field is keyed by the name of its own type and a record with
     'namespace N { export type Boxed = { seconds: number }; }',
     'export type UsesN = { boxed: N.Boxed };',
     'export type UsesWrap = { wrapped: Wrap<Inner> };',
+    'export type Picked = Pick<Inner, "seconds">;',
+    'export type Cond<T> = T extends { seconds: number } ? { seconds: number } : never;',
+    'export type CondInst = Cond<Inner>;',
+    'export class Klass { seconds = 1 }',
+    'export type Synth = { picked: Picked; cond: CondInst; k: Klass; via: ViaAlias };',
     '',
   ].join('\n');
   const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, strict: true, noEmit: true };
@@ -198,6 +203,12 @@ test('l: an integer field is keyed by the name of its own type and a record with
   assert.deepEqual(seconds('UsesN', { 'Boxed.seconds': 'I32' }), ['I32']);  // an alias declared inside a namespace is still the declaration of its record: the key is its name, not its qualified path
   assert.deepEqual(seconds('UsesN', { 'N.Boxed.seconds': 'I32' }), ['DBL']);
   assert.deepEqual(seconds('Merged', { 'Merged.seconds': 'I32' }), ['I32']);  // an interface merged from two declarations: each gives it the same name, so the first declaration names the record
+  const synth: IntegerTable = { 'Inner.seconds': 'I32', 'Picked.seconds': 'I32', 'Pick.seconds': 'I32', 'CondInst.seconds': 'I32', 'Klass.seconds': 'I32' };  // the names a reader might expect, and the library's
+  assert.deepEqual(seconds('Synth', synth), ['DBL', 'DBL', 'DBL', 'I32']);  // a type the compiler builds from another form (Pick, a conditional type) and a class instance carry no declaration that names them, so no key of the table is built for their fields and they stay DBL; the alias chain beside them still reaches Inner
+  const keysOf = (shape: Shape, prefix: string): string[] => shape.kind === 'record'  // the key of every number field of a shape, in order
+    ? shape.fields.flatMap((f) => keysOf(f.shape, `${prefix}.${f.name}`)) : shape.kind === 'number' ? [shape.key] : [];
+  const synthShape = shapeOf(checker.getDeclaredTypeOfSymbol(exportsOf.find((s) => s.getName() === 'Synth')!), checker, 'Synth');
+  assert.deepEqual(keysOf(synthShape, 'Synth'), ['Synth.picked.seconds', 'Synth.cond.seconds', 'Synth.k.seconds', 'Inner.seconds']);  // the reason, apart from the table: a record without a declaration of the type set gives its field the path as its key in the sha (had a name been read for any of the three, the key would be that name, as Pick.seconds was before the rule, and this assertion would fail); a record without a declaration of the type set gives its field the path as its key in the shape, never a name (not even the library's `Pick`); the declared record behind the alias chain gives Inner.seconds
   assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32' }), ['I32', 'DBL']);  // a record behind a generic form used directly, as the type of a property: the nested record is keyed by its own name, the field of the generic form by the name of its declaration
   assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32', 'Wrap.seconds': 'I32' }), ['I32', 'I32']);
 });

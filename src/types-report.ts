@@ -145,13 +145,14 @@ export function itemsInLiteralOrder(symbol: ts.Symbol, shape: Shape): Shape {
 /** The table of the integer number fields, by their key. */
 export type IntegerTable = Readonly<Record<string, 'I32' | 'I64'>>;
 
-/** The name of the declaration that declares a record: an interface by its name (an interface merged from two declarations has that name in each, so the first declaration gives it), a type literal by the alias that holds it (an alias of an alias resolves to the same record, so a chain ends at the first name; a record behind a generic form keeps the name of its declaration). A record nested in another type keeps its own declaration, so the `age` of a `Fact` is declared by `type Age` and its fields are keyed `Age.seconds`; `undefined` is returned only for a record without a declaration of its own (a record written inline under a property, a class instance, a type synthesized by the compiler), whose number fields are `DBL` by rule. Read from the declaration, so it does not depend on the compiler's type objects, which the compiler may create anew for a reference. */
+/** The name of the declaration that declares a record: an interface by its name (an interface merged from two declarations has that name in each, so the first declaration gives it), a type literal by the alias that holds it (an alias of an alias resolves to the same record, so a chain ends at the first name; a record behind a generic form keeps the name of its declaration). A record nested in another type keeps its own declaration, so the `age` of a `Fact` is declared by `type Age` and its fields are keyed `Age.seconds`; The name is read from the declaration the compiler attaches to the type (`symbol.declarations[0]`); when the type carries none, or one that is neither an interface nor a type literal held by an alias, the function returns `undefined` and the integer table is not read for the record's fields, so their numbers are `DBL`: a record written inline under a property (`Outer.inline`), a class instance, a type the compiler builds from another form (a mapped type such as `Pick`, the result of a conditional type; measured 17 December 2026: the type of `Pick<Inner, 'seconds'>` carries the mapped type that the library's alias `Pick` declares, and taken as a type literal it would key its field `Pick.seconds`; case l of the tests pins both). Read from the declaration, so it does not depend on the compiler's type objects, which the compiler may create anew for a reference. */
 function ownerOf(type: ts.Type): string | undefined {
   const declaration = type.symbol?.declarations?.[0];
   if (!declaration) return undefined;
   if (ts.isInterfaceDeclaration(declaration)) return declaration.name.text;
   const holder = declaration.parent;
-  if (ts.isTypeAliasDeclaration(holder)) return holder.name.text;
+  if (ts.isMappedTypeNode(declaration)) return undefined;  // a mapped type carries no declaration name of the type set: the alias that holds it (the library's Pick, or one of the type set) does not name the record
+  if (ts.isTypeLiteralNode(declaration) && ts.isTypeAliasDeclaration(holder)) return holder.name.text;  // a type literal held by an alias; a literal the compiler builds for a conditional type has another holder, so it is not a declaration of the type set
   return undefined;
 }
 
