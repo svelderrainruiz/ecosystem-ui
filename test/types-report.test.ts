@@ -6,9 +6,11 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import ts from 'typescript';
 import { adler32, checkFile, checkReport, countName, expectedRows, findName, INTEGER_FIELDS, type IntegerTable, loadTypes, main, parseReport, type Shape, shapeOf, viStreams } from '../src/types-report.ts';
+import { checkRebuild, ringArrays, reorderRing, ringItems } from '../src/rebuild-check.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const labview = join(here, '..', 'labview');
@@ -45,7 +47,7 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the twenty-two clusters', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the twenty-four clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
@@ -435,4 +437,85 @@ test('i: the blocks of a VI file are read apart: a file without the VI header or
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('p: each rebuilt type VI (Banner, Reading) differs from the file it was rebuilt from by the order of the items of the ring `lamp` in two blocks, and by nothing else', () => {
+  const lamp = ['off', 'green', 'amber', 'red'];
+  const fixtures: [string, string, number[]][] = [['Banner', 'Banner-wrong-item-order.vi', [0, 2]], ['Reading', 'Reading-wrong-item-order.vi', [2, 4]]];
+  for (const [name, fixture, blocks] of fixtures) {
+    const original = readFileSync(join(here, 'fixtures', fixture));
+    const rebuilt = readFileSync(join(labview, `${name}.vi`));
+    assert.equal(rebuilt.length, original.length, `${name}: the files are of the same length`);
+    // the checker's only caller is this case (no other file of the package imports it): its result is the proof of two lists, changes and rewritten
+    const given = [Buffer.from(original), Buffer.from(rebuilt)];
+    const proof = checkRebuild(original, rebuilt, lamp);
+    assert.deepEqual(proof.rewritten, [], `${name}: no block was written again without a change`);
+    const changes = proof.changes;
+    assert.equal(changes.length, 2, `${name}: two blocks changed`);
+    assert.deepEqual(changes.map((change) => change.block), blocks, `${name}: the front panel block and the last block changed (ranks ${blocks.join(' and ')} of the file's blocks), the blocks between them did not`);
+    for (const change of changes) {
+      assert.deepEqual(change.before, ['green', 'amber', 'red', 'off'], `${name}: the items in the order of the fixture`);
+      assert.deepEqual(change.after, lamp, `${name}: the items in the order of the literal`);
+    }
+    // the file is refused when a byte outside the streams differs (the seventh byte of the header, after `RSRC\r\n`): the message names every byte that differs and their count
+    const other = Buffer.from(rebuilt);
+    other[6] = other[6]! ^ 0xff;
+    assert.throws(() => checkRebuild(original, other, lamp), /^Error: bytes outside the changed streams differ \(1\): byte 6 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file$/);
+    const others = Buffer.from(rebuilt);
+    others[6] = others[6]! ^ 0xff;
+    others[19] = others[19]! ^ 0xff;
+    assert.throws(() => checkRebuild(original, others, lamp), /^Error: bytes outside the changed streams differ \(2\): byte 6 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file; byte 19 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file$/);
+    // the count in the message equals the number of bytes it names: the message is split at the separator and each part names one byte
+    assert.throws(() => checkRebuild(original, others, lamp), (error: Error) => {
+      const message = String(error.message);
+      const parts = message.slice(message.indexOf(': ') + 2).split('; ');
+      assert.equal(message.startsWith('bytes outside the changed streams differ (2)'), true);
+      const byte = /^byte (\d+) is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file$/;
+      const positions = parts.map((part) => byte.exec(part)?.[1]).map(Number);
+      // every part names one byte; the bytes are named in the order of their position (the range is read from its start)
+      assert.deepEqual(positions.every((position) => Number.isInteger(position)), true);
+      assert.deepEqual(positions, positions.slice().sort((x, y) => x - y));
+      assert.deepEqual(positions, [6, 19]);
+      return true;
+    });
+    // the message is bounded: it names the first 16 bytes and gives the count (20 bytes changed, bytes 30 to 49, before the first block: the count 20, 16 names, "and 4 more")
+    const many = Buffer.from(rebuilt);
+    for (let i = 30; i < 50; i++) many[i] = many[i]! ^ 0xff;
+    assert.throws(() => checkRebuild(original, many, lamp), /^Error: bytes outside the changed streams differ \(20\): (byte \d+ is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file; ){15}byte \d+ is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file; and 4 more$/);
+    // the bytes are named in the order of their position, whatever the order in which they were changed: bytes 49, 30 and 7 changed in that order are named as 7, 30 and 49
+    const backwards = Buffer.from(rebuilt);
+    for (const i of [49, 30, 7]) backwards[i] = backwards[i]! ^ 0xff;
+    assert.throws(() => checkRebuild(original, backwards, lamp), /^Error: bytes outside the changed streams differ \(3\): byte 7 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file; byte 30 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file; byte 49 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file$/);
+    // refused: a file of another length; items that are not those of the ring (no array of them in the changed block)
+    assert.throws(() => checkRebuild(original, Buffer.concat([rebuilt, Buffer.from([0])]), lamp), /^Error: the files differ in length: \d+ and \d+ bytes$/);
+    assert.throws(() => checkRebuild(original, rebuilt, ['off', 'green', 'amber', 'blue']), /^Error: block \d+: 0 arrays of the ring in the original block, one expected$/);
+    // two equal files give a proof without a change (the fixture against itself)
+    assert.deepEqual(checkRebuild(original, original, lamp), { changes: [], rewritten: [] });
+    // the checker changed no byte of the two files it read (their copies, taken before the first call, are equal to them after the last)
+    assert.deepEqual([original, rebuilt], given, 'the checker changed no byte of the two files it read');
+  }
+  // a block written again without a change: the second block of the Banner fixture deflated again to the same length by other parameters
+  // (zlib level 1, strategy Huffman only, one partial flush after the first byte: 229 of its 236 bytes differ, its 256 inflated bytes are equal)
+  const bannerFixture = readFileSync(join(here, 'fixtures', 'Banner-wrong-item-order.vi'));
+  const rewrittenBlock = readFileSync(join(here, 'fixtures', 'Banner-rewritten-block.vi'));
+  // the entry names the block, the count of its inflated bytes (256, equal in both files) and their SHA-256, read from the fixture itself
+  const secondBlock = viStreams(join(here, 'fixtures', 'Banner-wrong-item-order.vi'))[1]!;
+  assert.equal(secondBlock.length, 256);
+  assert.deepEqual(checkRebuild(bannerFixture, rewrittenBlock, ['off', 'green', 'amber', 'red']), { changes: [], rewritten: [{ block: 1, bytes: 256, sha256: createHash('sha256').update(secondBlock).digest('hex') }] });
+  // a byte outside the streams that differs is still refused when a block was written again: only that block's stream is skipped
+  const stray = Buffer.from(rewrittenBlock);
+  stray[7] = stray[7]! ^ 0xff;
+  assert.throws(() => checkRebuild(bannerFixture, stray, ['off', 'green', 'amber', 'red']), /^Error: bytes outside the changed streams differ \(1\): byte 7 is 0x[0-9a-f]{2} in the original and 0x[0-9a-f]{2} in the rebuilt file$/);
+  // the arrays of the ring in the front panel block of the Banner fixture: one, at the first length byte of the four items
+  const banner = viStreams(join(here, 'fixtures', 'Banner-wrong-item-order.vi'));
+  const positions = ringArrays(banner[0]!, lamp);
+  assert.equal(positions.length, 1);
+  assert.deepEqual(ringItems(banner[0]!, positions[0]!, 4), ['green', 'amber', 'red', 'off']);
+  const reordered = reorderRing(banner[0]!, positions[0]!, lamp);
+  assert.equal(reordered.length, banner[0]!.length);
+  assert.deepEqual(ringItems(reordered, positions[0]!, 4), lamp);
+  // an item that is not ASCII is refused (the items are compared as ASCII bytes)
+  assert.throws(() => ringArrays(banner[0]!, ['off', 'green', 'amber', 'r\u00f6d']), /^Error: item "r\u00f6d" is not ASCII/);
+  // an item longer than 255 bytes is refused: the length of an item is written in one byte
+  assert.throws(() => ringArrays(banner[0]!, ['off', 'green', 'amber', 'x'.repeat(256)]), /^Error: item "x{32}\.\.\." is longer than 255 bytes \(256\)/);
 });
