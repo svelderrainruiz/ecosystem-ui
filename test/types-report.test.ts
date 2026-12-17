@@ -55,11 +55,21 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
     'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
   ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 39);
-  assert.deepEqual(summary.slice(-7).map((line) => line.slice(0, line.indexOf(':'))), ['Font', 'Block', 'Repository', 'Ref', 'Record', 'Lane', 'Order']);  // batch 3e: the seven type VIs of 17 December 2026, each checked against its file
+  assert.equal(summary.length, 41);
+  // batch 3e: the seven type VIs of 17 December 2026, each checked against its file: the seven names in their order, then the two names of the VIs rebuilt on 17 December 2026
+  assert.deepEqual(summary.slice(-9, -2).map((line) => line.slice(0, line.indexOf(':'))), ['Font', 'Block', 'Repository', 'Ref', 'Record', 'Lane', 'Order']);
+  assert.deepEqual(summary.slice(-2).map((line) => line.slice(0, line.indexOf(':'))), ['Banner', 'Reading']);  // the last two blocks of the listing are the two rebuilt VIs
   const files = readdirSync(labview).filter((name) => name.endsWith('.vi')).sort();
-  assert.equal(files.length, 39);  // `Banner.vi`, `EncodedFrame.vi` and `Reading.vi` were withdrawn on 17 December 2026 (kept under test/fixtures as files of their faults) and `Handoff.vi` was not built
-  assert.deepEqual(files.filter((name) => /^(Banner|EncodedFrame|Reading|Handoff)\.vi$/.test(name)), []);
+  assert.equal(files.length, 41);  // `EncodedFrame.vi` was withdrawn on 17 December 2026 (no file of it is kept: its corrected build needs a builder) and `Handoff.vi` was not built; `Banner.vi` and `Reading.vi` were rebuilt on 17 December 2026 with their rings in the literal's order
+  assert.deepEqual(files.filter((name) => /^(EncodedFrame|Handoff)\.vi$/.test(name)), []);
+  // The two rebuilt VIs: the rows of the colour ring (`field lamp`), in both blocks of the listing, are the literal's items in their order;
+  // the ring `state` before it (`G`, `A`, `R`, `N`) is another enum, the first field of a banner:
+  for (const name of ['Banner', 'Reading']) {
+    const rows = blockOf(name).split('\n');
+    const lamp = rows.indexOf('field|lamp|Enum');
+    assert.ok(lamp > 0, `${name}: the block holds the field lamp`);
+    assert.deepEqual(rows.slice(lamp + 1, lamp + 5), ['item|off', 'item|green', 'item|amber', 'item|red']);
+  }
   // The blocks of batch 3e were written by the lead from the type texts (the agent that listed the other VIs had reached its weekly limit), so they equal
   // the expected listing by construction; the file check is their evidence, and a block written otherwise than the type is still refused:
   const font = blockOf('Font').replace('item|off\nitem|green', 'item|green\nitem|off');
@@ -125,7 +135,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '39 types, 0 differences');
+    assert.equal(lines.at(-1), '41 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
