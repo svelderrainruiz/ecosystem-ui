@@ -121,10 +121,25 @@ export function loadTypes(indexPath: string): Map<string, Shape> {
     if (!(symbol.flags & ts.SymbolFlags.TypeAlias) && !(symbol.flags & ts.SymbolFlags.Interface)) continue;
     const generic = (symbol.declarations ?? []).some((d) => (ts.isTypeAliasDeclaration(d) || ts.isInterfaceDeclaration(d)) && (d.typeParameters?.length ?? 0) > 0);
     if (generic) continue; // The generic form `Read<T>` has no type VI of its own; its concrete forms (ReadFact, ReadChange) are listed types.
-    shapes.set(symbol.getName(), shapeOf(checker.getDeclaredTypeOfSymbol(symbol), checker, symbol.getName()));
+    shapes.set(symbol.getName(), itemsInLiteralOrder(symbol, shapeOf(checker.getDeclaredTypeOfSymbol(symbol), checker, symbol.getName())));
   }
   if (shapes.size === 0) throw new Error(`no type is exported from ${indexPath}`);
   return shapes;
+}
+
+/** The items of an enum in the order of its literal's text, whatever the order of the compiler's union (its members are ordered by their internal ids, which follow
+ * the order in which each string literal was first created in the program: `Colour`, written after `StateWord`, would read green, amber, red, off. */
+export function itemsInLiteralOrder(symbol: ts.Symbol, shape: Shape): Shape {
+  if (shape.kind !== 'enum') return shape;
+  const name = symbol.getName();
+  const node = (symbol.declarations ?? []).filter(ts.isTypeAliasDeclaration).map((d) => d.type)[0];
+  const members = node && ts.isUnionTypeNode(node) ? node.types : node ? [node] : [];
+  const items = members.map((member) => {
+    if (!ts.isLiteralTypeNode(member) || !ts.isStringLiteral(member.literal)) throw new Error(`${name}: an enum member other than a string literal`);
+    return member.literal.text;
+  });
+  if (items.length === 0) throw new Error(`${name}: no string literal in the declaration of the type`);
+  return { ...shape, items };
 }
 
 /** The shape of a TypeScript type under the rules of the type set: string, boolean, number, an enum (a union of string literals), a record or an array. */

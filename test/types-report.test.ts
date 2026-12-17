@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -44,20 +44,16 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity and the four string types', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types and the twelve enums', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
-  for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {
+  for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
     assert.deepEqual(expectedRows(name, types.get(name)!).map((r) => `${r.kind}|${r.text}|${r.dataType}`), [`control|${name}|String`]);
   }
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.deepEqual(summary, [
-    'Quantity: matches (3 fields, 19 items, file checked)',
-    'TimeStamp: matches (0 fields, 0 items, file checked)',
-    'TimeOfDay: matches (0 fields, 0 items, file checked)',
-    'Date: matches (0 fields, 0 items, file checked)',
-    'Offset: matches (0 fields, 0 items, file checked)',
-  ]);
+  assert.equal(summary.length, 17);
+  assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
+  assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
 
 test('b: the expected listing of Quantity derives from the type: the control, three fields and the 19 items of the Unit in order', () => {
@@ -67,6 +63,31 @@ test('b: the expected listing of Quantity derives from the type: the control, th
   ]);
   assert.equal(rows.length, 23);
   assert.deepEqual(rows.slice(-2).map((r) => `${r.kind}|${r.text}|${r.dataType}`), ['item|px|', 'field|text|String']);
+});
+
+test('j: the items of an enum are in the order of its literal, even when an earlier type created one of its strings first (the compiler sorts a union by its ids)', () => {
+  const items = (name: string) => expectedRows(name, types.get(name)!).filter((r) => r.kind === 'item').map((r) => r.text);
+  assert.deepEqual(items('Colour'), ['off', 'green', 'amber', 'red']);
+  assert.deepEqual(items('BlockKind'), ['banner', 'health', 'group', 'links', 'change']);
+  assert.deepEqual(items('OrderState'), ['open', 'done', 'withdrawn']);
+  assert.deepEqual(items('Request'), ['GET', 'links']);
+  assert.deepEqual(items('Unit'), ['none', 'count', 'percent', 'degC', 'degF', 'W', 'GiB', 'MiB', 'GB', 'MB', 'Gbps', 'Mbps', 'GB/s', 'MB/s', 's', 'min', 'h', 'd', 'px']);
+  assert.deepEqual(checkReport(report, types, { viFolder: labview }).differences, []);
+});
+
+test('k: a type the compiler gives the shape of an enum (a union of string literals) whose declaration is not a literal union is refused with its name', () => {
+  // The portability rules let an enum be a union of string literals only; `Odd` is one for the compiler (two string literals) but not as text.
+  const folder = mkdtempSync(join(tmpdir(), 'ecosystem-ui-types-'));
+  try {
+    writeFileSync(join(folder, 'literal.ts'), "export type Plain = 'x' | 'y';\n");
+    assert.deepEqual(loadTypes(join(folder, 'literal.ts')).get('Plain'), { kind: 'enum', items: ['x', 'y'] });
+    writeFileSync(join(folder, 'index.ts'), "const letters = ['a', 'b'] as const;\nexport type Odd = typeof letters[number];\n");
+    const file = join(folder, 'index.ts');
+    assert.ok(existsSync(file), 'the declaration file is written');
+    assert.throws(() => loadTypes(file), { name: 'Error', message: 'Odd: an enum member other than a string literal' });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('c: a listing that differs is named row by row: a swapped item, a wrong data type, a missing field, an unknown type', () => {
@@ -83,7 +104,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '5 types, 0 differences');
+    assert.equal(lines.at(-1), '17 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
