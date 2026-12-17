@@ -1,0 +1,388 @@
+// The report of the type VIs against the TypeScript types (UI-REQ-007: one type VI per type, named by the type).
+// A report lists, for each type VI, the control of its front panel with its label and LabVIEW data type, the fields of a
+// cluster in order and the items of an enum in order. The expected listing is derived from the type files themselves
+// (the TypeScript compiler reads `types/index.ts`); nothing is written a second time by hand.
+// With `--vi <folder>` the script also checks each listing against the saved VI file: every label and enum item of the
+// listing must be found in the file's compressed blocks, in listing order. The VI format is not published by NI, so this is a
+// presence check of the names, not a parse of the data types; the data types are LabVIEW's own reading of the file. The rules
+// of the file check are `viStreams` and `findName` below; their limits are named in the README.
+
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
+import ts from 'typescript';
+
+export type LabviewType = 'DBL' | 'I32' | 'I64' | 'String' | 'Boolean' | 'Enum' | 'Cluster';
+
+export type Shape =
+  | { kind: 'number'; labview: 'DBL' | 'I32' | 'I64' }
+  | { kind: 'string' }
+  | { kind: 'boolean' }
+  | { kind: 'enum'; items: string[] }
+  | { kind: 'record'; fields: { name: string; shape: Shape }[] }
+  | { kind: 'array'; element: Shape };
+
+/** The number fields that are integers, keyed by `Type.field`, as the LabVIEW mapping of the README marks them; every other number is DBL. */
+export const INTEGER_FIELDS: Readonly<Record<string, 'I32' | 'I64'>> = {
+  'Age.seconds': 'I32',
+  'Age.limitSeconds': 'I32',
+  'Change.watched': 'I32',
+  'Change.changed': 'I32',
+  'Health.groupsRead': 'I32',
+  'Health.groupsTotal': 'I32',
+  'Health.exitCode': 'I32',
+  'Reading.malformedLines': 'I32',
+  'EncodedFrame.bytes': 'I32',
+  'EncodedFrame.bodyLength': 'I32',
+  'FrameFormat.bytes': 'I32',
+  'FrameFormat.lengthDigits': 'I32',
+  'FrameFormat.factColumns': 'I32',
+  'FrameFormat.refreshSeconds': 'I32',
+  'FrameFormat.freshSeconds': 'I32',
+  'Rect.x': 'I32',
+  'Rect.y': 'I32',
+  'Rect.width': 'I32',
+  'Rect.height': 'I32',
+  'Font.points': 'I32',
+  'Block.rows': 'I32',
+  'Ref.number': 'I32',
+  'Record.number': 'I32',
+  'Handoff.issue': 'I32',
+  'Handoff.comment': 'I64',
+  'Handoff.build': 'I32',
+  'Links.answered': 'I32',
+  'Links.total': 'I32',
+};
+
+export type Row = { kind: 'control' | 'field' | 'item'; text: string; dataType: string };
+export type TypeBlock = { type: string; rows: Row[] };
+
+export type Options = { viFolder?: string };
+
+const KEYWORDS = new Set(['type', 'control', 'field', 'item', 'end']);
+
+function fail(line: number, why: string): never {
+  throw new Error(`report line ${line}: ${why}`);
+}
+
+/** Parses a report: one block per type, `type|<name>` to `end`, rows `control|<label>|<data type>`, `field|<label>|<data type>`, `item|<text>`. A `#` line is a comment. */
+export function parseReport(text: string): TypeBlock[] {
+  const blocks: TypeBlock[] = [];
+  const lines = text.split(/\r?\n/);
+  let block: TypeBlock | undefined;
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (text === '' || text.startsWith('#')) return;
+    const parts = text.split('|').map((p) => p.trim());
+    const keyword = parts[0] ?? '';
+    const a = parts[1] ?? '';
+    const b = parts[2] ?? '';
+    if (!KEYWORDS.has(keyword)) fail(line, `unknown row "${text}"`);
+    if (keyword === 'type') {
+      if (block) fail(line, `type ${block.type} is not closed with end`);
+      if (!a || parts.length !== 2) fail(line, 'a type row is "type|<name>"');
+      if (blocks.some((x) => x.type === a)) fail(line, `type ${a} is listed twice`);
+      block = { type: a, rows: [] };
+      blocks.push(block);
+      return;
+    }
+    if (keyword === 'end') {
+      if (!block) fail(line, 'end without a type');
+      if (block.rows.length === 0) fail(line, `type ${block.type} lists no control`);
+      block = undefined;
+      return;
+    }
+    if (!block) fail(line, `row "${text}" outside a type block`);
+    if (keyword === 'item') {
+      if (!a || parts.length !== 2) fail(line, 'an item row is "item|<text>"');
+      block.rows.push({ kind: 'item', text: a, dataType: '' });
+      return;
+    }
+    if (!a || !b || parts.length !== 3) fail(line, `a ${keyword} row is "${keyword}|<label>|<data type>"`);
+    block.rows.push({ kind: keyword as 'control' | 'field', text: a, dataType: b });
+  });
+  const last = lines.reduce((n, l, i) => (l.trim() !== '' ? i : n), 0) + 2;
+  if (block) fail(last, `type ${block.type} is not closed with end`);
+  return blocks;
+}
+
+/** Reads the type set with the TypeScript compiler: every type exported from `types/index.ts` with its shape. */
+export function loadTypes(indexPath: string): Map<string, Shape> {
+  const program = ts.createProgram([indexPath], { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true, strict: true, noEmit: true });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(indexPath);
+  if (!source) throw new Error(`cannot read ${indexPath}`);
+  const moduleSymbol = checker.getSymbolAtLocation(source) ?? (source as unknown as { symbol?: ts.Symbol }).symbol;
+  if (!moduleSymbol) throw new Error(`cannot read the exports of ${indexPath}`);
+  const shapes = new Map<string, Shape>();
+  for (const symbol of checker.getExportsOfModule(checker.getMergedSymbol(moduleSymbol))) {
+    if (!(symbol.flags & ts.SymbolFlags.TypeAlias) && !(symbol.flags & ts.SymbolFlags.Interface)) continue;
+    const generic = (symbol.declarations ?? []).some((d) => (ts.isTypeAliasDeclaration(d) || ts.isInterfaceDeclaration(d)) && (d.typeParameters?.length ?? 0) > 0);
+    if (generic) continue; // The generic form `Read<T>` has no type VI of its own; its concrete forms (ReadFact, ReadChange) are listed types.
+    shapes.set(symbol.getName(), shapeOf(checker.getDeclaredTypeOfSymbol(symbol), checker, symbol.getName()));
+  }
+  if (shapes.size === 0) throw new Error(`no type is exported from ${indexPath}`);
+  return shapes;
+}
+
+/** The shape of a TypeScript type under the rules of the type set: string, boolean, number, an enum (a union of string literals), a record or an array. */
+export function shapeOf(type: ts.Type, checker: ts.TypeChecker, path: string): Shape {
+  const flags = type.flags;
+  if (flags & ts.TypeFlags.TypeParameter) throw new Error(`${path}: a type parameter (the generic form; its concrete forms are listed types)`);
+  if (flags & ts.TypeFlags.Boolean) return { kind: 'boolean' };
+  if (flags & ts.TypeFlags.StringLiteral || flags & ts.TypeFlags.Union) {
+    const members = (flags & ts.TypeFlags.Union ? (type as ts.UnionType).types : [type]) as ts.StringLiteralType[];
+    if (!members.every((m) => m.flags & ts.TypeFlags.StringLiteral)) throw new Error(`${path}: a union other than an enum of string literals`);
+    const items = members.map((m) => m.value);
+    if (new Set(items).size !== items.length) throw new Error(`${path}: an item is listed twice`);
+    return { kind: 'enum', items };
+  }
+  if (flags & ts.TypeFlags.String) return { kind: 'string' };
+  if (flags & ts.TypeFlags.Number) return { kind: 'number', labview: INTEGER_FIELDS[path] ?? 'DBL' };
+  if (flags & ts.TypeFlags.Object) {
+    if (type.symbol?.getName() === 'Array') {
+      const element = checker.getTypeArguments(type as ts.TypeReference)[0];
+      if (!element) throw new Error(`${path}: an array without an element type`);
+      return { kind: 'array', element: shapeOf(element, checker, `${path}[]`) };
+    }
+    const fields = checker.getPropertiesOfType(type).map((property) => ({ name: property.getName(), shape: shapeOf(checker.getTypeOfSymbol(property), checker, `${path}.${property.getName()}`) }));
+    if (fields.length === 0) throw new Error(`${path}: a record without a field`);
+    return { kind: 'record', fields };
+  }
+  throw new Error(`${path}: a type outside the rules of the type set (${ts.TypeFlags[flags]})`);
+}
+
+/** The LabVIEW data type word of a shape: `Array of X` for an array. */
+export function labviewOf(shape: Shape): string {
+  switch (shape.kind) {
+    case 'number': return shape.labview;
+    case 'string': return 'String';
+    case 'boolean': return 'Boolean';
+    case 'enum': return 'Enum';
+    case 'record': return 'Cluster';
+    case 'array': return `Array of ${labviewOf(shape.element)}`;
+  }
+}
+
+/** The listing a type VI must give: the control named by the type, then its fields and items in order. */
+export function expectedRows(name: string, shape: Shape): Row[] {
+  const rows: Row[] = [{ kind: 'control', text: name, dataType: labviewOf(shape) }];
+  const walk = (s: Shape): void => {
+    switch (s.kind) {
+      case 'record':
+        for (const field of s.fields) {
+          rows.push({ kind: 'field', text: field.name, dataType: labviewOf(field.shape) });
+          walk(field.shape);
+        }
+        return;
+      case 'array':
+        walk(s.element);
+        return;
+      case 'enum':
+        for (const item of s.items) rows.push({ kind: 'item', text: item, dataType: '' });
+        return;
+      default:
+        return;
+    }
+  };
+  walk(shape);
+  return rows;
+}
+
+/** The differences between a block of the report and the listing its type requires; empty when they are equal. */
+export function compare(block: TypeBlock, shape: Shape): string[] {
+  const expected = expectedRows(block.type, shape);
+  const differences: string[] = [];
+  const word = (row: Row): string => `${row.kind} ${row.text}${row.dataType ? ` ${row.dataType}` : ''}`;
+  const shared = Math.min(expected.length, block.rows.length);
+  for (let i = 0; i < shared; i++) {
+    const e = expected[i]!;
+    const r = block.rows[i]!;
+    if (e.kind !== r.kind || e.text !== r.text || e.dataType !== r.dataType) differences.push(`row ${i + 1}: expected ${word(e)}, the report says ${word(r)}`);
+  }
+  for (let i = shared; i < expected.length; i++) differences.push(`row ${i + 1}: ${word(expected[i]!)} is missing`);
+  for (let i = shared; i < block.rows.length; i++) differences.push(`row ${i + 1}: ${word(block.rows[i]!)} is not expected, the type has ${expected.length} rows`);
+  return differences;
+}
+
+/** The header of a LabVIEW resource file (bytes 0 to 3) and the signature of a VI (bytes 8 to 15). */
+const VI_HEADER = Buffer.from('RSRC', 'latin1');
+const VI_SIGNATURE = Buffer.from('LVINLBVW', 'latin1');
+
+/** The zlib header check of RFC 1950 at byte `i`: method 8 (deflate), a window of at most 32 KiB (CINFO at most 7, the largest
+ * window the format defines), no dictionary, and the check sum of the two bytes. */
+function zlibHeader(bytes: Buffer, i: number): boolean {
+  const cmf = bytes[i]!;
+  const flg = bytes[i + 1]!;
+  return (cmf & 0x0f) === 8 && (cmf >> 4) <= 7 && (flg & 0x20) === 0 && ((cmf << 8) + flg) % 31 === 0;
+}
+
+/** The length of the zlib stream that starts at `start` and inflates to `out`: the shortest prefix of the file from `start` that
+ * inflates to the same bytes (the stream with its check sum; a prefix cut inside the stream does not inflate, or inflates to other
+ * bytes). The count of bytes the inflater reports as consumed is the first candidate, checked by inflating that prefix and the
+ * prefix of one byte less; when the count is not the length, the length is found by halving the range above or below it. */
+function streamLength(bytes: Buffer, start: number, out: Buffer, consumed: number): number {
+  const inflatesTo = (length: number): boolean => {
+    try { return inflateSync(bytes.subarray(start, start + length)).equals(out); } catch { return false; }
+  };
+  const top = bytes.length - start;
+  let low = Math.max(1, Math.min(consumed, top));
+  let high = top;
+  if (inflatesTo(low)) {
+    if (!inflatesTo(low - 1)) return low;
+    high = low - 1;
+    low = 1;
+  } else {
+    low += 1;
+  }
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (inflatesTo(middle)) high = middle; else low = middle + 1;
+  }
+  return Math.min(low, top);
+}
+
+/** The check sum of a zlib stream (RFC 1950, the four bytes before its end, big-endian) against the Adler-32 of its inflated bytes. */
+function hasCheckSum(bytes: Buffer, start: number, length: number, out: Buffer): boolean {
+  if (length < 6 || start + length > bytes.length) return false;
+  return bytes.readUInt32BE(start + length - 4) === adler32(out);
+}
+
+/** The Adler-32 of a buffer (RFC 1950: sums modulo 65521, a base of one). */
+export function adler32(out: Buffer): number {
+  let a = 1;
+  let b = 0;
+  for (const byte of out) {
+    a = (a + byte) % 65521;
+    b = (b + a) % 65521;
+  }
+  return ((b << 16) | a) >>> 0;
+}
+
+/** The decompressed blocks of a VI file, in file order and kept apart (a name is searched in one block, then in the later ones). A
+ * file without the header `RSRC` and the signature `LVINLBVW` is refused before any block is read. A block starts where the zlib header
+ * check passes, inflates without error and ends with the Adler-32 of its inflated bytes (RFC 1950), so the block is one whole stream; the scan continues after the block's last byte, so the compressed bytes of a block are
+ * never read as a header (the bytes between blocks are scanned byte by byte; a candidate that does not inflate costs one failed
+ * inflation). A file without a block is refused, not read as empty. */
+export function viStreams(file: string): Buffer[] {
+  const bytes = readFileSync(file);
+  if (bytes.length < 16 || !bytes.subarray(0, 4).equals(VI_HEADER) || !bytes.subarray(8, 16).equals(VI_SIGNATURE)) {
+    throw new Error(`${file}: not a LabVIEW VI file (the header RSRC and the signature LVINLBVW are missing)`);
+  }
+  const streams: Buffer[] = [];
+  let i = 16;
+  while (i < bytes.length - 1) {
+    if (!zlibHeader(bytes, i)) { i++; continue; }
+    let read: { buffer: Buffer; engine: { bytesWritten: number } };
+    try { read = inflateSync(bytes.subarray(i), { info: true }) as unknown as typeof read; } catch { i++; continue; }
+    const length = streamLength(bytes, i, read.buffer, read.engine.bytesWritten);
+    if (!hasCheckSum(bytes, i, length, read.buffer)) { i++; continue; }
+    streams.push(read.buffer);
+    i += length;
+  }
+  if (streams.length === 0) throw new Error(`${file}: no compressed block; not a LabVIEW VI file of the expected form`);
+  return streams;
+}
+
+const wordChar = /[A-Za-z0-9_]/;
+
+/** Finds a name of the listing in `bytes` at or after `from`; -1 when absent. A name of at most three bytes must stand as a
+ * length-prefixed string (one length byte, then the bytes of the name in UTF-8) and is searched only in that form: `s` is never
+ * searched as its plain byte, so it is not read inside `units` or inside a longer string; a longer name is found as itself. In both
+ * forms the byte after the name is not a letter, a digit or an underscore: a name is a whole word, never the start of a longer one. */
+export function findName(bytes: Buffer, text: string, from: number): number {
+  const chars = Buffer.from(text, 'utf8');
+  if (chars.length === 0 || chars.length > 255) return -1;
+  const start = Math.max(0, from);
+  const needle = chars.length > 3 ? chars : Buffer.concat([Buffer.from([chars.length]), chars]);
+  for (let at = bytes.indexOf(needle, start); at >= 0; at = bytes.indexOf(needle, at + 1)) {
+    const after = bytes[at + needle.length];
+    if (after === undefined || !wordChar.test(String.fromCharCode(after))) return at;
+  }
+  return -1;
+}
+
+/** Checks that every label and enum item of a block is in the saved VI file, in listing order: in the block where the previous row
+ * was found, at or after it, or in a later block. */
+export function checkFile(block: TypeBlock, file: string): string[] {
+  const streams = viStreams(file);
+  const differences: string[] = [];
+  let stream = 0;
+  let position = 0;
+  for (const row of block.rows) {
+    let found = -1;
+    for (let s = stream; s < streams.length && found < 0; s++) {
+      found = findName(streams[s]!, row.text, s === stream ? position : 0);
+      if (found >= 0) stream = s;
+    }
+    if (found < 0) { differences.push(`${row.kind} ${row.text}: not found in ${file} after the previous row`); continue; }
+    position = found + 1;
+  }
+  return differences;
+}
+
+/** Checks a report against the types; returns one line per difference and one summary line per type. */
+export function checkReport(text: string, types: Map<string, Shape>, options: Options = {}): { differences: string[]; summary: string[] } {
+  const differences: string[] = [];
+  const summary: string[] = [];
+  for (const block of parseReport(text)) {
+    const shape = types.get(block.type);
+    if (!shape) { differences.push(`${block.type}: not a type of the type set`); continue; }
+    const own = compare(block, shape);
+    differences.push(...own.map((d) => `${block.type}: ${d}`));
+    let fileDifferences: string[] = [];
+    if (options.viFolder) {
+      const file = join(options.viFolder, `${block.type}.vi`);
+      try { fileDifferences = checkFile(block, file); } catch (error) { fileDifferences = [(error as Error).message]; }
+      differences.push(...fileDifferences);
+    }
+    const items = block.rows.filter((r) => r.kind === 'item').length;
+    const fields = block.rows.filter((r) => r.kind === 'field').length;
+    const state = own.length + fileDifferences.length === 0 ? 'matches' : 'differs';
+    summary.push(`${block.type}: ${state} (${fields} fields, ${items} items${options.viFolder ? ', file checked' : ''})`);
+  }
+  return { differences, summary };
+}
+
+const USAGE = 'usage: npm run types-report -- <report file> [--vi <folder of the type VIs>]';
+
+/** The arguments of the command: one report file and `--vi <folder>` at most once; the folder is the next argument and never an option. */
+export function parseArguments(args: string[]): { report: string; viFolder?: string } | string {
+  let viFolder: string | undefined;
+  let report = '';
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--vi') {
+      const folder = i + 1 < args.length ? args[i + 1] : undefined;
+      if (viFolder !== undefined || !folder || folder.startsWith('--')) return USAGE;
+      viFolder = folder;
+      i++;
+    } else if (arg.startsWith('--') || report) return USAGE;
+    else report = arg;
+  }
+  return report ? { report, ...(viFolder === undefined ? {} : { viFolder }) } : USAGE;
+}
+
+/** The command: 0 when every listed type matches, 1 when a difference is printed, 2 when the arguments are wrong or a file cannot be read. */
+export function main(argv: string[], write: (line: string) => void = console.log): number {
+  const args = argv.slice(2);
+  const parsed = parseArguments(args);
+  if (typeof parsed === 'string') { console.error(parsed); return 2; }
+  const here = dirname(fileURLToPath(import.meta.url)); // absolute, so the command runs from any working directory
+  try {
+    const types = loadTypes(join(here, '..', 'types', 'index.ts'));
+    const viFolder = parsed.viFolder ? resolve(parsed.viFolder) : undefined;
+    if (viFolder && !statSync(viFolder).isDirectory()) throw new Error(`--vi: ${viFolder} is not a folder`);
+    const { differences, summary } = checkReport(readFileSync(parsed.report, 'utf8'), types, viFolder ? { viFolder } : {});
+    for (const line of summary) write(line);
+    for (const line of differences) write(line);
+    write(`${summary.length} types, ${differences.length} differences`);
+    return differences.length === 0 ? 0 : 1;
+  } catch (error) {
+    console.error((error as Error).message);
+    return 2;
+  }
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv);

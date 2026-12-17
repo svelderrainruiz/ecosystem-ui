@@ -24,6 +24,10 @@ Phase 1 of the official UI of ecosystem (wiki: `Ecosystem-UI-requirements`, UI-R
 | `src/parse.ts` | the parser: `splitFact`, `parseBody`, `parseLine`, `parseEntry`, `parseFact`, `parseHealth`, `parseChange`, `parseReading`, `parseFrameText` |
 | `src/index.ts` | one import for a client |
 | `test/parse.test.ts` | the 11 cases of `npm test`; case i builds its frame with `frameText` (the live frame of the panel holds host facts and stays in the private repository) |
+| `src/types-report.ts` | the report of the type VIs: `parseReport`, `loadTypes` (the shapes read from `types/index.ts` by the TypeScript compiler), `checkReport` (the listing against the types and, with `--vi`, against the saved files); `npm run types-report -- <report> [--vi <folder>]` |
+| `labview/Quantity.vi` | the first type VI (a cluster control `Quantity`), a LabVIEW 2026 file |
+| `labview/type-report.txt` | the listing of the type VIs as LabVIEW gives it (one block per type) |
+| `test/types-report.test.ts` | the 9 cases of the report of the type VIs in `npm test`; case a reads `labview/Quantity.vi` |
 
 44 named types: 12 enums, 4 string types and 28 record forms (26 declared records, one of them the generic `Read<T>`, plus its two concrete aliases `ReadFact` and `ReadChange`).
 
@@ -90,10 +94,10 @@ git clone https://github.com/svelderrainruiz/ecosystem-ui.git
 cd ecosystem-ui
 npm install --ignore-scripts      # once: installs the two development dependencies, typescript and @types/node (the test file's imports of node:test)
 npm run typecheck                  # tsc --noEmit -p tsconfig.json, strict; exit 0 = the types, the example, the parser and the tests agree
-npm test                          # node --test "test/*.test.ts"; exit 0 = the 11 cases pass
+npm test                          # node --test "test/*.test.ts"; exit 0 = the 26 cases pass (11 of the parser, 6 of the page, 9 of the report of the type VIs)
 ```
 
-Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, installed inside this directory; `node_modules` is ignored by git). Node.js 24 runs the `.ts` files directly, so every import carries the `.ts` extension (`allowImportingTsExtensions`). Measured 17 December 2026: type-check exit 0 with 9 type files, the example, 4 source files and the test file; `npm test` exit 0 with 11 of 11 cases; a wrong state literal (`'X'`) is rejected (`TS2322`).
+Needs Node.js and npm only (TypeScript 5.9.3 and the Node type declarations, installed inside this directory; `node_modules` is ignored by git). Node.js 24 runs the `.ts` files directly, so every import carries the `.ts` extension (`allowImportingTsExtensions`). Measured 17 December 2026: type-check exit 0 with 9 type files, the example, 4 source files and the test file; `npm test` exit 0 with 11 of 11 cases before the page and the report of the type VIs and 26 of 26 with them; a wrong state literal (`'X'`) is rejected (`TS2322`).
 
 ## The parser (phase 1b, UI-REQ-006)
 
@@ -135,6 +139,25 @@ Measured 17 December 2026: 11 of 11 cases pass (exit 0); with the name cut of `s
 ## Source and differences
 
 This public repository is the home of the type set and the parser. The rest of the status panel (the gateway `EcosystemDxGateway`, the facts script `dx-status.ps1`, the LabVIEW panel and the frame of the live panel) stays in the private repository ecosystem-ops, where the same package lives as `tools/ecosystem-ui` and where every change is made first. Three differences between the two copies: the example names a runner `host-a` and a disk `disk-0001` in place of the names of the host; case i of the tests builds its frame with `frameText` in place of the frame of the live panel (it holds host facts); the pages named `PAN-REQ-...` are on the private wiki.
+
+## The report of the type VIs (UI-REQ-007)
+
+A type VI is accepted when a listing of its front panel, given by LabVIEW, equals its TypeScript type field by field. `labview/type-report.txt` holds that listing: one block per type (`type|<name>` to `end`), the control of the front panel (`control|<label>|<data type>`), the fields of its clusters in order (`field|<label>|<data type>`; the fields of a nested cluster follow the row of their parent) and the items of its enums in order (`item|<text>`, after the row of their field). The data types are LabVIEW's own words: `DBL`, `I32`, `I64`, `String`, `Boolean`, `Enum`, `Cluster`, `Array of <type>`.
+
+The listing of a VI is LabVIEW's reading of the saved file (LabVIEW's Nigel agent reads the file from disk and lists the controls; the rows are transcribed without change); the VI is committed beside the listing (`labview/Quantity.vi` here), so the listing can be checked against the file itself. The script derives the expected listing from `types/index.ts` with the TypeScript compiler, so no field, item or data type is written a second time by hand; the number fields that are integers follow the LabVIEW column of the mapping table above (`I32`, except `Handoff.comment` in `I64`); every other number is `DBL`.
+
+```
+npm run types-report -- labview/type-report.txt --vi labview   # exit 0 = every listed type equals its TypeScript type and its saved VI file
+```
+
+Without `--vi <folder>` the check stops at the types. With it, every label and item of a listing must also be found in the saved VI file of its type, in listing order. The VI format is not published by NI, so this is a presence check of the names, not a parse of the data types; the data types are LabVIEW's own reading. Its rules and limits, measured on the LabVIEW 2026 file of `Quantity.vi` (4448 bytes, three zlib blocks):
+
+- The file is read only when its header is `RSRC` (bytes 0 to 3) and its signature is `LVINLBVW` (bytes 8 to 15); otherwise the file is refused (`not a LabVIEW VI file`) and the type counts as different. A file with the signature and no zlib block is refused too (`no compressed block`), never read as empty.
+- A block starts where the zlib header check of RFC 1950 passes (method 8, window at most 32 KiB, no dictionary, the check sum of the two header bytes) and the block inflates without error; the scan continues after the block's last byte (the count of bytes the inflater reports as consumed, checked by inflating the prefix of that length and the prefix of one byte less; otherwise the shortest prefix of the file that inflates to the block's bytes, found by halving the length), and ends with the Adler-32 check sum of its inflated bytes (RFC 1950), so the block is one whole stream and the compressed bytes of a block are never read as a header; a stream with a wrong check sum is not a block. The blocks stay apart: a row is searched in the block of the previous row, at or after it, then in the later blocks.
+- A name of at most three characters must stand as a length-prefixed string (one length byte, then the characters), so `s` is not read inside `units`; a longer name is found as itself. In both forms the byte after the name is not a letter, a digit or an underscore: a name is a whole word, never the start of a longer one (`unit` is not found inside `units`).
+- The rules were measured on LabVIEW 2026 files only (`Quantity.vi`): a file of another form is named as a difference, never passed.
+
+Each difference is printed with its row (`Quantity: row 2: expected field value DBL, the report says field value I32`). `test/types-report.test.ts` holds the nine cases: the listing of `Quantity` against its type and its saved file, the listing derived from a type, the differences named row by row with the exit codes of the command (0 without a difference, 1 with one, 2 on wrong arguments: a second positional argument, `--vi` without a folder, twice, or followed by another option; a report file that cannot be read, a `--vi` folder that is not a folder), the command run from another working directory, the grammar of the report, the integer rule, the file check on a file of the measured form (two blocks, a false zlib header, bytes without a zlib header), a nested type, the rule for whole words and the blocks read apart (a file without the header or without a block is refused).
 
 ## Open points (wiki: `Ecosystem-UI-requirements`)
 

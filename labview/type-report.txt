@@ -1,0 +1,29 @@
+# The listing of the type VIs as LabVIEW gives it (UI-REQ-007: one type VI per type, named by the type).
+# One block per type VI: the control of the front panel, then the fields of its cluster and the items of its enums, in order.
+# The listing of a VI is LabVIEW's own reading of the saved file; the names are checked against the file by `npm run types-report -- labview/type-report.txt --vi labview`.
+
+type|Quantity
+control|Quantity|Cluster
+field|value|DBL
+field|unit|Enum
+item|none
+item|count
+item|percent
+item|degC
+item|degF
+item|W
+item|GiB
+item|MiB
+item|GB
+item|MB
+item|Gbps
+item|Mbps
+item|GB/s
+item|MB/s
+item|s
+item|min
+item|h
+item|d
+item|px
+field|text|String
+end

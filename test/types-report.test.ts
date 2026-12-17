@@ -1,0 +1,169 @@
+// The cases of the report of the type VIs against the TypeScript types (UI-REQ-007).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
+import { adler32, checkReport, expectedRows, findName, INTEGER_FIELDS, loadTypes, main, parseReport, viStreams } from '../src/types-report.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const labview = join(here, '..', 'labview');
+const types = loadTypes(join(here, '..', 'types', 'index.ts'));
+const report = readFileSync(join(labview, 'type-report.txt'), 'utf8').replace(/\r\n/g, '\n');
+const quantity = report.slice(report.indexOf('type|Quantity'));
+const header = Buffer.from('RSRC\r\n\u0000\u0003LVINLBVW', 'latin1');
+
+/** A VI-like file in the form measured on LabVIEW 2026 files: the LabVIEW header; a first zlib block with the control's label as a
+ * tagged string (`04 84 22` + the text), the field labels and the enum items as length-prefixed strings; bytes 0x21 to 0x27 of a
+ * deterministic generator (none of them can be the first byte of a zlib header, whose low four bits are 8) holding a false zlib
+ * header (`78 01 ff`: the header passes its check sum and does not inflate); a second zlib block with the label of the last field. */
+function viFile(lastLabel: string | null): Buffer {
+  const tagged = (text: string) => Buffer.concat([Buffer.from([4, 0x84, 0x22]), Buffer.from(text, 'latin1')]);
+  const pascal = (text: string) => Buffer.concat([Buffer.from([Buffer.from(text, 'latin1').length]), Buffer.from(text, 'latin1')]);
+  let seed = 7;
+  const noise = Buffer.allocUnsafe(200);
+  for (let i = 0; i < noise.length; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; noise[i] = 0x21 + (seed % 7); }
+  const items = ['none', 'count', 'percent', 'degC', 'degF', 'W', 'GiB', 'MiB', 'GB', 'MB', 'Gbps', 'Mbps', 'GB/s', 'MB/s', 's', 'min', 'h', 'd', 'px'];
+  const first = Buffer.concat([tagged('Quantity'), tagged('value'), tagged('unit'), ...items.map(pascal)]);
+  const last = lastLabel === null ? Buffer.alloc(0) : tagged(lastLabel);
+  return Buffer.concat([
+    header,
+    deflateSync(first, { level: 6 }),
+    Buffer.concat([Buffer.from([0x78, 0x01, 0xff, 0xff, 0xff]), noise]),
+    deflateSync(Buffer.concat([Buffer.from([0, 0, 0]), last]), { level: 9 }),
+  ]);
+}
+
+test('a: the listing of Quantity matches its TypeScript type and the saved VI file', () => {
+  const { differences, summary } = checkReport(report, types, { viFolder: labview });
+  assert.deepEqual(differences, []);
+  assert.equal(summary.length, 1);
+  assert.match(summary[0] ?? '', /^Quantity: matches \(3 fields, 19 items, file checked\)$/);
+});
+
+test('b: the expected listing of Quantity derives from the type: the control, three fields and the 19 items of the Unit in order', () => {
+  const rows = expectedRows('Quantity', types.get('Quantity')!);
+  assert.deepEqual(rows.map((r) => `${r.kind}|${r.text}|${r.dataType}`).slice(0, 6), [
+    'control|Quantity|Cluster', 'field|value|DBL', 'field|unit|Enum', 'item|none|', 'item|count|', 'item|percent|',
+  ]);
+  assert.equal(rows.length, 23);
+  assert.deepEqual(rows.slice(-2).map((r) => `${r.kind}|${r.text}|${r.dataType}`), ['item|px|', 'field|text|String']);
+});
+
+test('c: a listing that differs is named row by row: a swapped item, a wrong data type, a missing field, an unknown type', () => {
+  const swapped = quantity.replace('item|count\nitem|percent', 'item|percent\nitem|count');
+  assert.deepEqual(checkReport(swapped, types).differences[0], 'Quantity: row 5: expected item count, the report says item percent');
+  const wrongType = quantity.replace('field|value|DBL', 'field|value|I32');
+  assert.deepEqual(checkReport(wrongType, types).differences[0], 'Quantity: row 2: expected field value DBL, the report says field value I32');
+  const missing = quantity.replace('field|text|String\n', '');
+  assert.deepEqual(checkReport(missing, types).differences[0], 'Quantity: row 23: field text String is missing');
+  assert.deepEqual(checkReport(`${report}\ntype|Nope\ncontrol|Nope|String\nend\n`, types).differences, ['Nope: not a type of the type set']);
+  const folder = mkdtempSync(join(tmpdir(), 'ecosystem-ui-report-'));
+  try {
+    const wrong = join(folder, 'wrong.txt');
+    const lines: string[] = [];
+    writeFileSync(wrong, wrongType);
+    assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
+    assert.equal(lines.at(-1), '1 types, 0 differences');
+    lines.length = 0;
+    assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
+    assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
+    assert.equal(main(['node', 'types-report']), 2);
+    assert.equal(main(['node', 'types-report', '--vi']), 2);
+    assert.equal(main(['node', 'types-report', wrong, '--vi', '--help']), 2);
+    assert.equal(main(['node', 'types-report', wrong, join(labview, 'type-report.txt')]), 2);
+    assert.equal(main(['node', 'types-report', wrong, '--vi', labview, '--vi', labview]), 2);
+    assert.equal(main(['node', 'types-report', join(labview, 'no-such-report.txt')]), 2);
+    assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt'), '--vi', join(labview, 'no-such-folder')]), 2);
+    assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt'), '--vi', join(labview, 'type-report.txt')]), 2);
+    const cwd = process.cwd();
+    process.chdir(tmpdir());
+    try { assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt'), '--vi', labview], () => {}), 0); }
+    finally { process.chdir(cwd); }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('d: the report is read by its grammar: a row outside a block, a block without end and an unknown row are refused', () => {
+  assert.throws(() => parseReport('control|Quantity|Cluster\n'), /line 1: row "control\|Quantity\|Cluster" outside a type block/);
+  assert.throws(() => parseReport('type|Quantity\ncontrol|Quantity|Cluster\n'), /line 3: type Quantity is not closed with end/);
+  assert.throws(() => parseReport('type|Quantity\nlabel|Quantity|Cluster\nend\n'), /line 2: unknown row "label\|Quantity\|Cluster"/);
+});
+
+test('e: the integer rule of the README mapping: Age holds two I32 fields, a DBL listing of one is a difference', () => {
+  assert.equal(INTEGER_FIELDS['Handoff.comment'], 'I64');
+  assert.equal(INTEGER_FIELDS['Health.seconds'], undefined);
+  const rows = expectedRows('Age', types.get('Age')!);
+  assert.deepEqual(rows.map((r) => `${r.text} ${r.dataType}`), ['Age Cluster', 'seconds I32', 'limitSeconds I32', 'state Enum', 'G ', 'A ', 'R ', 'N ']);
+  const listing = 'type|Age\ncontrol|Age|Cluster\nfield|seconds|I32\nfield|limitSeconds|I32\nfield|state|Enum\nitem|G\nitem|A\nitem|R\nitem|N\nend\n';
+  assert.deepEqual(checkReport(listing, types).differences, []);
+  assert.deepEqual(checkReport(listing.replace('seconds|I32', 'seconds|DBL'), types).differences, ['Age: row 2: expected field seconds I32, the report says field seconds DBL']);
+});
+
+test('f: the file check reads the compressed blocks of a VI file and names a text the file does not hold', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ecosystem-ui-vi-'));
+  try {
+    writeFileSync(join(folder, 'Quantity.vi'), viFile('text'));
+    assert.deepEqual(checkReport(quantity, types, { viFolder: folder }).differences, []);
+    writeFileSync(join(folder, 'Quantity.vi'), viFile(null));
+    assert.deepEqual(checkReport(quantity, types, { viFolder: folder }).differences, [`field text: not found in ${join(folder, 'Quantity.vi')} after the previous row`]);
+    assert.match(checkReport(quantity, types, { viFolder: join(folder, 'none') }).differences[0] ?? '', /ENOENT/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('g: a nested type lists the fields of its clusters and the items of its enums in order', () => {
+  const rows = expectedRows('Reading', types.get('Reading')!);
+  const names = rows.map((r) => r.text);
+  assert.deepEqual(names.slice(0, 9), ['Reading', 'banner', 'state', 'G', 'A', 'R', 'N', 'why', 'taken']);
+  assert.deepEqual(names.slice(-6), ['state', 'G', 'A', 'R', 'N', 'stale']);
+  assert.equal(rows.find((r) => r.text === 'seconds' && r.dataType === 'DBL')?.kind, 'field');
+  assert.equal(expectedRows('Handoff', types.get('Handoff')!).find((r) => r.text === 'comment')?.dataType, 'I64');
+  assert.equal(expectedRows('Links', types.get('Links')!).find((r) => r.text === 'pages')?.dataType, 'Array of Cluster');
+});
+
+test('h: a short name is found only as a length-prefixed string, a long one as itself, and a name is never the start of a longer word', () => {
+  const bytes = Buffer.concat([Buffer.from([5]), Buffer.from('units', 'latin1'), Buffer.from([1]), Buffer.from('s', 'latin1'), Buffer.from([3]), Buffer.from('min', 'latin1')]);
+  assert.equal(findName(bytes, 's', 6), 6);
+  assert.equal(findName(bytes, 's', 7), -1);
+  assert.equal(findName(bytes, 'units', 0), 1);
+  assert.equal(findName(bytes, 'unit', 0), -1);
+  assert.equal(findName(bytes, 'min', 0), 8);
+  assert.equal(findName(bytes, 'none', 0), -1);
+  assert.equal(findName(Buffer.from('units', 'latin1'), 's', 0), -1);
+  assert.equal(findName(Buffer.from('units', 'latin1'), 'unit', 0), -1);
+  assert.equal(findName(Buffer.concat([Buffer.from([4, 0x84, 0x22]), Buffer.from('unit', 'latin1'), Buffer.from([0])]), 'unit', 0), 3);
+  assert.equal(findName(Buffer.from([1, 0x73, 0x68]), 's', 0), -1);
+});
+
+test('i: the blocks of a VI file are read apart: a file without the VI header or without a block is refused, a false zlib header is not a block, a block of a small window is read, a stream with a wrong check sum is not a block', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'ecosystem-ui-vi-'));
+  try {
+    const file = (name: string, bytes: Buffer) => { writeFileSync(join(folder, name), bytes); return join(folder, name); };
+    const streams = viStreams(file('Quantity.vi', viFile('text')));
+    assert.equal(streams.length, 2);
+    assert.equal(findName(streams[0]!, 'Quantity', 0) >= 0, true);
+    assert.equal(findName(streams[0]!, 'text', 0), -1);
+    assert.equal(findName(streams[1]!, 'text', 0) >= 0, true);
+    assert.equal(findName(streams[1]!, 'Quantity', 0), -1);
+    assert.throws(() => viStreams(file('Other.vi', Buffer.concat([Buffer.from('RSRC\r\n\u0000\u0003LVINXXXX', 'latin1'), deflateSync(Buffer.from('Quantity'))]))), /not a LabVIEW VI file/);
+    assert.throws(() => viStreams(file('Empty.vi', Buffer.concat([header, Buffer.alloc(64, 0x41)]))), /no compressed block/);
+    assert.throws(() => viStreams(file('Short.vi', Buffer.from('RSRC', 'latin1'))), /not a LabVIEW VI file/);
+    const smallWindow = deflateSync(Buffer.from('Quantity'), { windowBits: 9 });
+    assert.equal(smallWindow[0], 0x18);
+    assert.equal(findName(viStreams(file('Small.vi', Buffer.concat([header, smallWindow])))[0]!, 'Quantity', 0), 0);
+    const packed = deflateSync(Buffer.from('Quantity'));
+    assert.equal(adler32(Buffer.from('Quantity')), packed.readUInt32BE(packed.length - 4));
+    const broken = Buffer.from(packed);
+    broken[broken.length - 1]! ^= 0xff;
+    assert.throws(() => viStreams(file('Broken.vi', Buffer.concat([header, broken]))), /no compressed block/);
+    assert.equal(viStreams(file('Half.vi', Buffer.concat([header, packed, Buffer.alloc(8, 0x41), broken]))).length, 1);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

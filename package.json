@@ -7,7 +7,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/*.test.ts\"",
-    "page": "node src/page-cli.ts"
+    "page": "node src/page-cli.ts",
+    "types-report": "node src/types-report.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
