@@ -16,14 +16,14 @@ import ts from 'typescript';
 export type LabviewType = 'DBL' | 'I32' | 'I64' | 'String' | 'Boolean' | 'Enum' | 'Cluster';
 
 export type Shape =
-  | { kind: 'number'; labview: 'DBL' | 'I32' | 'I64' }
+  | { kind: 'number'; key: string; labview: 'DBL' | 'I32' | 'I64' }
   | { kind: 'string' }
   | { kind: 'boolean' }
   | { kind: 'enum'; items: string[] }
   | { kind: 'record'; fields: { name: string; shape: Shape }[] }
   | { kind: 'array'; element: Shape };
 
-/** The number fields that are integers, keyed by `Type.field`, as the LabVIEW mapping of the README marks them; every other number is DBL. */
+/** The number fields that are integers, keyed by `Type.field` of the field's own type, as the LabVIEW mapping of the README marks them (a cluster nested in another type keeps its integers: the `age` of a `Fact` holds the I32 fields of `Age`); every other number is DBL. */
 export const INTEGER_FIELDS: Readonly<Record<string, 'I32' | 'I64'>> = {
   'Age.seconds': 'I32',
   'Age.limitSeconds': 'I32',
@@ -142,8 +142,21 @@ export function itemsInLiteralOrder(symbol: ts.Symbol, shape: Shape): Shape {
   return { ...shape, items };
 }
 
-/** The shape of a TypeScript type under the rules of the type set: string, boolean, number, an enum (a union of string literals), a record or an array. */
-export function shapeOf(type: ts.Type, checker: ts.TypeChecker, path: string): Shape {
+/** The table of the integer number fields, by their key. */
+export type IntegerTable = Readonly<Record<string, 'I32' | 'I64'>>;
+
+/** The name of the declaration that declares a record: an interface by its name (an interface merged from two declarations has that name in each, so the first declaration gives it), a type literal by the alias that holds it (an alias of an alias resolves to the same record, so a chain ends at the first name; a record behind a generic form keeps the name of its declaration). A record nested in another type keeps its own declaration, so the `age` of a `Fact` is declared by `type Age` and its fields are keyed `Age.seconds`; `undefined` is returned only for a record without a declaration of its own (a record written inline under a property, a class instance, a type synthesized by the compiler), whose number fields are `DBL` by rule. Read from the declaration, so it does not depend on the compiler's type objects, which the compiler may create anew for a reference. */
+function ownerOf(type: ts.Type): string | undefined {
+  const declaration = type.symbol?.declarations?.[0];
+  if (!declaration) return undefined;
+  if (ts.isInterfaceDeclaration(declaration)) return declaration.name.text;
+  const holder = declaration.parent;
+  if (ts.isTypeAliasDeclaration(holder)) return holder.name.text;
+  return undefined;
+}
+
+/** The shape of a TypeScript type under the rules of the type set: string, boolean, number, an enum (a union of string literals), a record or an array. `key` is the key of an integer field, `Type.field` built from the name of the declaration of the field's own type (see `ownerOf`), or absent when the field's record has no declaration (a record written inline; an array element that is such a record). No rule makes such a field an integer: it is `DBL`, and the table is not read for it, so a key of a path never reaches a field; its shape carries its path as its key, so a report can name it. `integers` is the table consulted for it, `INTEGER_FIELDS` unless a test gives its own. */
+export function shapeOf(type: ts.Type, checker: ts.TypeChecker, path: string, key?: string, integers: IntegerTable = INTEGER_FIELDS): Shape {
   const flags = type.flags;
   if (flags & ts.TypeFlags.TypeParameter) throw new Error(`${path}: a type parameter (the generic form; its concrete forms are listed types)`);
   if (flags & ts.TypeFlags.Boolean) return { kind: 'boolean' };
@@ -155,14 +168,20 @@ export function shapeOf(type: ts.Type, checker: ts.TypeChecker, path: string): S
     return { kind: 'enum', items };
   }
   if (flags & ts.TypeFlags.String) return { kind: 'string' };
-  if (flags & ts.TypeFlags.Number) return { kind: 'number', labview: INTEGER_FIELDS[path] ?? 'DBL' };
+  if (flags & ts.TypeFlags.Number) return { kind: 'number', key: key ?? path, labview: key === undefined ? 'DBL' : integers[key] ?? 'DBL' };
   if (flags & ts.TypeFlags.Object) {
     if (type.symbol?.getName() === 'Array') {
       const element = checker.getTypeArguments(type as ts.TypeReference)[0];
       if (!element) throw new Error(`${path}: an array without an element type`);
-      return { kind: 'array', element: shapeOf(element, checker, `${path}[]`) };
+      return { kind: 'array', element: shapeOf(element, checker, `${path}[]`, undefined, integers) };
     }
-    const fields = checker.getPropertiesOfType(type).map((property) => ({ name: property.getName(), shape: shapeOf(checker.getTypeOfSymbol(property), checker, `${path}.${property.getName()}`) }));
+    const declared = ownerOf(type);
+    const owner = declared ?? path; // the name of the declaration of the record, or its path when the record is written inline and has no name
+    const fields = checker.getPropertiesOfType(type).map((property) => {
+      const name = property.getName();
+      const key = declared === undefined ? undefined : `${owner}.${name}`; // the key of a field is the name of the declaration of its record, then the field's name; a record without a declaration gives its fields no key, so the integer table is not read for them
+      return { name, shape: shapeOf(checker.getTypeOfSymbol(property), checker, `${path}.${name}`, key, integers) };
+    });
     if (fields.length === 0) throw new Error(`${path}: a record without a field`);
     return { kind: 'record', fields };
   }

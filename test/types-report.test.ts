@@ -3,11 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { adler32, checkReport, expectedRows, findName, INTEGER_FIELDS, loadTypes, main, parseReport, viStreams } from '../src/types-report.ts';
+import ts from 'typescript';
+import { adler32, checkReport, expectedRows, findName, INTEGER_FIELDS, type IntegerTable, loadTypes, main, parseReport, type Shape, shapeOf, viStreams } from '../src/types-report.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const labview = join(here, '..', 'labview');
@@ -44,7 +45,7 @@ function viFile(lastLabel: string | null): Buffer {
   ]);
 }
 
-test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first four clusters', () => {
+test('a: the listing of the type VIs matches their TypeScript types and the saved VI files: Quantity, the four string types, the twelve enums and the first six clusters', () => {
   const { differences, summary } = checkReport(report, types, { viFolder: labview });
   assert.deepEqual(differences, []);
   for (const name of ['TimeStamp', 'TimeOfDay', 'Date', 'Offset']) {  // the four string types of types/time.ts
@@ -54,7 +55,7 @@ test('a: the listing of the type VIs matches their TypeScript types and the save
     'control|Change|Cluster', 'field|since|String', 'field|watched|I32', 'field|changed|I32', 'field|entries|Array of Cluster', 'field|name|String', 'field|before|String', 'field|after|String',
   ]);
   assert.ok(report.endsWith('end\n'), 'the listing ends with a newline after its last row');
-  assert.equal(summary.length, 21);
+  assert.equal(summary.length, 23);
   assert.equal(summary[0], 'Quantity: matches (3 fields, 19 items, file checked)');
   assert.ok(summary.every((line) => /: matches \(\d+ fields, \d+ items, file checked\)$/.test(line)), summary.join('\n'));
 });
@@ -107,7 +108,7 @@ test('c: a listing that differs is named row by row: a swapped item, a wrong dat
     const lines: string[] = [];
     writeFileSync(wrong, wrongType);
     assert.equal(main(['node', 'types-report', join(labview, 'type-report.txt')], (line) => lines.push(line)), 0);
-    assert.equal(lines.at(-1), '21 types, 0 differences');
+    assert.equal(lines.at(-1), '23 types, 0 differences');
     lines.length = 0;
     assert.equal(main(['node', 'types-report', wrong], (line) => lines.push(line)), 1);
     assert.deepEqual(lines, ['Quantity: differs (3 fields, 19 items)', 'Quantity: row 2: expected field value DBL, the report says field value I32', '1 types, 1 differences']);
@@ -142,6 +143,78 @@ test('e: the integer rule of the README mapping: Age holds two I32 fields, a DBL
   const listing = 'type|Age\ncontrol|Age|Cluster\nfield|seconds|I32\nfield|limitSeconds|I32\nfield|state|Enum\nitem|G\nitem|A\nitem|R\nitem|N\nend\n';
   assert.deepEqual(checkReport(listing, types).differences, []);
   assert.deepEqual(checkReport(listing.replace('seconds|I32', 'seconds|DBL'), types).differences, ['Age: row 2: expected field seconds I32, the report says field seconds DBL']);
+  const fact = expectedRows('Fact', types.get('Fact')!).map((r) => `${r.text} ${r.dataType}`);
+  const age = fact.indexOf('age Cluster');
+  assert.deepEqual(fact.slice(age, age + 3), ['age Cluster', 'seconds I32', 'limitSeconds I32']);  // a cluster nested in another type keeps the integers of its own type
+  const factBlock = blockOf('Fact');
+  const row = factBlock.slice(0, factBlock.indexOf('field|seconds|I32')).split('\n').length - 1;  // the row of the nested seconds, counted from the line type|Fact as row 0
+  assert.deepEqual(checkReport(factBlock.replace('field|seconds|I32', 'field|seconds|DBL'), types).differences, [`Fact: row ${row}: expected field seconds I32, the report says field seconds DBL`]);
+  const seconds = expectedRows('Reading', types.get('Reading')!).filter((r) => r.text === 'seconds').map((r) => r.dataType);  // the same field name under types of one record: the seconds of Health are DBL; those of the age of a line's fact, of a fact and of the reading are I32
+  const own = (name: string) => expectedRows(name, types.get(name)!).find((r) => r.text === 'seconds')!.dataType;  // the seconds of a type on its own: DBL for Health, I32 for Age
+  assert.deepEqual(seconds, [own('Health'), own('Age'), own('Age'), own('Age')]);  // Health's own; then the age of a line's fact, of a fact and of the reading, each the seconds of Age
+});
+
+test('l: an integer field is keyed by the name of its own type and a record without a name by its path: a table given to the shape reaches a named record through an alias chain, as an interface and at any depth, and a key built from the path of a record without a declaration reaches no field', () => {
+  const path = join(tmpdir(), `ecosystem-ui-shape-${process.pid}.ts`);  // never written to disk; a name no other process of the suite holds
+  const text = [
+    'export type Inner = { seconds: number; label: string };',
+    'export interface Merged { seconds: number }',
+    'export interface Merged { label: string }',
+    'export type ViaAlias = Inner;',
+    'export interface Face { seconds: number }',
+    'export type Outer = { inner: Inner; inline: { seconds: number } };',
+    'export type Deep = { via: ViaAlias; face: Face; deep: { l1: { l2: { inner: Inner; inline: { seconds: number } } } } };',
+    'export type Wrap<T> = { inner: T; seconds: number };',
+    'export type Wrapped = Wrap<Inner>;',
+    'namespace N { export type Boxed = { seconds: number }; }',
+    'export type UsesN = { boxed: N.Boxed };',
+    'export type UsesWrap = { wrapped: Wrap<Inner> };',
+    '',
+  ].join('\n');
+  const options: ts.CompilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, strict: true, noEmit: true };
+  const base = ts.createCompilerHost(options);
+  const isVirtual = (name: string) => resolve(name).toLowerCase() === resolve(path).toLowerCase();
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (name, languageVersion) => (isVirtual(name) ? ts.createSourceFile(name, text, languageVersion) : base.getSourceFile(name, languageVersion));
+  host.fileExists = (name) => isVirtual(name) || base.fileExists(name);
+  host.readFile = (name) => (isVirtual(name) ? text : base.readFile(name));
+  // the case reads the compiler's public API only (createProgram, getExportsOfModule, getDeclaredTypeOfSymbol, getTypeOfSymbol), at the version package.json pins (5.9.3); a version that changes one of them fails here and in the report alike
+  const program = ts.createProgram([path], options, host);
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(path)!;
+  const exportsOf = checker.getExportsOfModule(checker.getSymbolAtLocation(source)!);
+  const seconds = (name: string, integers: IntegerTable) => {
+    const symbol = exportsOf.find((s) => s.getName() === name)!;
+    return expectedRows(name, shapeOf(checker.getDeclaredTypeOfSymbol(symbol), checker, name, name, integers)).filter((r) => r.text === 'seconds').map((r) => r.dataType);
+  };
+  assert.deepEqual(seconds('Outer', INTEGER_FIELDS), ['DBL', 'DBL']);  // neither record of the program is named in the table of the type set
+  assert.deepEqual(seconds('Outer', { 'Inner.seconds': 'I32' }), ['I32', 'DBL']);  // the key of one type does not reach a record of another shape
+  assert.deepEqual(seconds('Outer', { 'Inner.seconds': 'I32', 'Outer.inline.seconds': 'I32' }), ['I32', 'DBL']);  // a record without a declaration gives its fields no key: a table key built from its path is not read, so the field stays DBL
+  const named: IntegerTable = { 'Inner.seconds': 'I32', 'Face.seconds': 'I32' };
+  assert.deepEqual(seconds('Deep', named), ['I32', 'I32', 'I32', 'DBL']);  // via an alias chain, as an interface and three records deep the name still reaches the record; the unnamed record deep in the path has no declaration, so no key of the table reaches its field
+  assert.deepEqual(seconds('Deep', { ...named, 'Deep.deep.l1.l2.inline.seconds': 'I32' }), ['I32', 'I32', 'I32', 'DBL']);  // a key built from the path of that record is not read: the field stays DBL, as with the named table alone
+  assert.deepEqual(seconds('Wrapped', { 'Inner.seconds': 'I32' }), ['I32', 'DBL']);  // a record behind a generic form keeps the name of its declaration: its own seconds are `Wrap.seconds`, not the path
+  assert.deepEqual(seconds('Wrapped', { 'Inner.seconds': 'I32', 'Wrap.seconds': 'I32' }), ['I32', 'I32']);
+  assert.deepEqual(seconds('UsesN', { 'Boxed.seconds': 'I32' }), ['I32']);  // an alias declared inside a namespace is still the declaration of its record: the key is its name, not its qualified path
+  assert.deepEqual(seconds('UsesN', { 'N.Boxed.seconds': 'I32' }), ['DBL']);
+  assert.deepEqual(seconds('Merged', { 'Merged.seconds': 'I32' }), ['I32']);  // an interface merged from two declarations: each gives it the same name, so the first declaration names the record
+  assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32' }), ['I32', 'DBL']);  // a record behind a generic form used directly, as the type of a property: the nested record is keyed by its own name, the field of the generic form by the name of its declaration
+  assert.deepEqual(seconds('UsesWrap', { 'Inner.seconds': 'I32', 'Wrap.seconds': 'I32' }), ['I32', 'I32']);
+});
+
+test('m: the table of the integer fields and the type set agree: every key names a number field of a type, and every number field takes its data type from its own key', () => {
+  const numbers: { path: string; key: string; labview: string }[] = [];
+  const walk = (shape: Shape, path: string) => {
+    if (shape.kind === 'number') numbers.push({ path, key: shape.key, labview: shape.labview });
+    if (shape.kind === 'record') for (const field of shape.fields) walk(field.shape, `${path}.${field.name}`);
+    if (shape.kind === 'array') walk(shape.element, `${path}[]`);
+  };
+  for (const [name, shape] of types) walk(shape, name);  // every type exported from types/index.ts, listed or not
+  const keys = new Set(numbers.map((n) => n.key));
+  for (const key of Object.keys(INTEGER_FIELDS)) assert.ok(keys.has(key), `${key} names no number field of the type set`);  // no key is dead
+  for (const n of numbers) assert.equal(n.labview, INTEGER_FIELDS[n.key] ?? 'DBL', n.path);  // a field keyed by the name of its own type, by the path of a record written inline, never by the path of a named one
+  assert.deepEqual([...new Set(numbers.map((n) => n.key).filter((k) => !(k in INTEGER_FIELDS)))].sort(), ['Health.seconds', 'Limit.value', 'Quantity.value']);  // the three DBL fields are of named types: no record written inline holds a number field (one would be keyed by its path)
+  assert.equal(numbers.length, 70);
 });
 
 test('f: the file check reads the compressed blocks of a VI file and names a text the file does not hold', () => {
