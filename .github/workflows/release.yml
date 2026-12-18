@@ -7,7 +7,8 @@
 # release of the tag named by the dispatch, at the commit it names, with the package and the notes file it names).
 # Every job checks out the head of the default branch (it carries these workflows and the release commands
 # src/release-cli.ts) with the full history of every branch and tag; the released commit and the tag are read
-# from that history. The commands read the repository that holds them.
+# from that history. The commands read the repository that holds them. A tag given as the input tag names the
+# released commit; it must be an annotated tag whose SSH signature is good (git tag -v).
 name: release
 
 on:
@@ -24,7 +25,7 @@ on:
         required: false
         default: ""
       tag:
-        description: The release tag (vX.Y.Z), for draft
+        description: "The release tag (vX.Y.Z), required for the action draft: GitHub's dispatch form cannot make an input required for some choices of the action only, so the first step of the draft job ends the run with a message when the tag is empty; for every action, the commit the tag names is the released commit"
         type: string
         required: false
         default: ""
@@ -59,13 +60,86 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: The commit this run releases (an empty input means the head of the default branch)
+      - name: "A tag given as input is an annotated tag whose SSH signature is good for a key of the repository variable RELEASE_SIGNERS (git in its ssh format, the allowed signers file; the output of git goes to a file of the run)"
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+          # no agent of the runner is read: the variable is empty in this step (the key comes from the file alone;
+          # the two -c options of git stand above any global config of the runner)
+          SSH_AUTH_SOCK: ""
+        run: |
+          set -euo pipefail
+          test -n "$TAG"
+          if ! git cat-file -e "$TAG" 2>/dev/null; then
+            echo "the name $TAG is no ref of this checkout, which fetches every tag" >&2
+            exit 1
+          fi
+          # an annotated tag is a tag object; a lightweight tag is read as its commit, whose type is commit (one
+          # name is one ref: a lightweight tag of the same name and commit is refused here, measured: exit 1)
+          if [ "$(git cat-file -t "$TAG")" != tag ]; then
+            echo "$TAG is not an annotated tag (its type is $(git cat-file -t "$TAG"))" >&2
+            exit 1
+          fi
+          # the release signer's public key is held by the repository itself (its variable RELEASE_SIGNERS, set by the
+          # repository's owner), not by a file of a branch: a change of a branch cannot change who may sign a release
+          if [ -z "$RELEASE_SIGNERS" ]; then
+            echo "the repository variable RELEASE_SIGNERS is empty: the owner of the repository sets it to the public key line of the release signer; no signature can be checked without it" >&2
+            exit 1
+          fi
+          # the file holds the lines of the variable and nothing else (printf's %s writes the value as it is; the one
+          # new line ends the file). A value of one line names one signer, a value of several lines several: git
+          # verifies the signature against every line of the file (measured: a file of three lines gives exit 0 for a
+          # tag signed by each of the three keys, whatever the order of the lines). git's reader of the file treats a
+          # carriage return as white space (measured). An annotated tag without a signature ends the step with exit 1
+          # (measured: git prints the line "error: no signature found"). The image ubuntu-24.04 carries Git 2.56.1
+          # and openssh-client 9.6p1 (the readme of the runner images, read 2026-12-18); git verifies an SSH
+          # signature with ssh-keygen -Y verify and reads no agent, no keyring and no default key command (measured
+          # on this workstation: exit 0 on the signed tag v0.1.0 with no ssh-agent running).
+          printf '%s\n' "$RELEASE_SIGNERS" > "$RUNNER_TEMP/allowed_signers"
+          # gpg.format=ssh (the first -c option) makes git verify the SSH signature of the tag against the allowed
+          # signers file of the second. That file, written from the repository's variable, is the one trust root of
+          # this check, and this step adds none: the owner of the repository alone sets the variable (the settings of
+          # the repository, outside every branch); a tag signed by any other key fails here, and a key the owner removes
+          # from the variable fails here from then on. The signature is the one on the tag object, which names the
+          # released commit in its object line; the commit itself carries no signature and none is verified here: the
+          # step that follows reads the commit the tag names and that commit is the one this run releases. An SSH
+          # signature is the only one this step accepts: gpg.format=ssh makes git verify with ssh-keygen -Y verify
+          # against the allowed signers file (Git 2.34 and later; the image carries 2.56.1), and the step requires
+          # both the exit status 0 of git tag -v and the line git prints for a good SSH signature (a line that
+          # starts with Good "git" signature and names the key; a tag signed in another format gives neither). On
+          # that outcome the step prints one line of its own; on any other outcome the lines git starts with
+          # error:, fatal: or No principal matched, or one line when there is none, go to the error output and the
+          # step ends with exit 1. The output of git (both of its streams, written to the
+          # file tag-verify.txt of the temporary folder of the run) is read by nothing else and is not printed.
+          if git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed_signers" \
+            tag -v "$TAG" > "$RUNNER_TEMP/tag-verify.txt" 2>&1 \
+            && grep -q '^Good "git" signature .* key SHA256:' "$RUNNER_TEMP/tag-verify.txt"; then
+            # exit 0: the one line of this step goes to the log; the file stays in the temporary folder of the run
+            echo "the tag $TAG carries a good SSH signature for a key of the repository variable RELEASE_SIGNERS"
+          else
+            # any other exit status: the lines git starts an error with, or one line when it printed none
+            grep -E '^(error|fatal):|^No principal matched' "$RUNNER_TEMP/tag-verify.txt" >&2 \
+              || echo "git tag -v ended with a status other than 0 and printed no line starting with error:, fatal: or No principal matched" >&2
+            exit 1
+          fi
+      - name: "The commit this run releases (the commit an input tag names; otherwise an empty input means the head of the default branch)"
         id: sha
         env:
           COMMIT: ${{ inputs.commit }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          sha="${COMMIT:-$(git rev-parse HEAD)}"
+          if [ -n "$TAG" ]; then
+            # the tag names the released commit; a name that is no tag of this checkout (fetched with the whole
+            # history and every tag) fails here, before any step builds the package
+            if ! sha="$(git rev-parse --verify "$TAG^{commit}" 2>/dev/null)"; then
+              echo "the tag $TAG names no commit of this checkout" >&2
+              exit 1
+            fi
+          else
+            sha="${COMMIT:-$(git rev-parse HEAD)}"
+          fi
           git cat-file -e "$sha^{commit}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: The gates of the released commit (type-check and tests in a worktree of that commit)
@@ -142,7 +216,7 @@ jobs:
           PACK: ${{ runner.temp }}/pack
         run: |
           set -euo pipefail
-          test -n "$TAG"
+          test -n "$TAG" || { echo "the draft action names no tag: the dispatch's input tag is empty" >&2; exit 1; }
           test -n "$NOTES"
           test -f "$NOTES"
           gh release create "$TAG" --draft --title "$TAG" --target "$COMMIT" --notes-file "$NOTES" \
@@ -158,10 +232,15 @@ jobs:
           COMMIT: ${{ needs.package.outputs.sha }}
         run: |
           set -euo pipefail
+          # the draft was created by the step before (gh release create --draft, at the commit of this run): a first
+          # release has no draft before this run and one after that step; this step reads the list of the releases,
+          # which shows drafts to this token (releases/tags/{tag} returns no draft), and takes the drafts of the tag
+          # name: a published release of the same name is no draft and is skipped by the selection
           release="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
             --jq '.[] | {tag_name, draft, target_commitish, assets: [.assets[].name]} | tojson' \
-            | jq -c --arg tag "$TAG" 'select(.tag_name == $tag)')"
-          test "$(grep -c . <<<"$release")" = 1
+            | jq -c --arg tag "$TAG" 'select(.draft == true and .tag_name == $tag)')"
+          test "$(grep -c . <<<"$release")" = 1 \
+            || { echo "the list holds $(grep -c . <<<"$release" || true) drafts of the tag $TAG after the step before created one: exactly one is required" >&2; exit 1; }
           test "$(jq -r .draft <<<"$release")" = true
           test "$(jq '.assets | length' <<<"$release")" = 3
           tagged="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha 2> /dev/null || true)"
