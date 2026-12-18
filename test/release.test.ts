@@ -4,10 +4,11 @@
 // `npm test` runs them with one command.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { readFolder } from '../src/folder.ts';
 import { blobId, byBytes, compareFiles, excludedFromPackage, packageRows, parseLsTree, sha256Hex, sumLine } from '../src/release.ts';
 
 const B = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
@@ -79,3 +80,61 @@ test('e: an unpacked package is compared with the blobs of the commit; every dif
   assert.deepEqual(compareFiles(new Map(), rows).map((difference) => difference.reason), ['missing from the package', 'missing from the package', 'missing from the package']);
 });
 
+test('f: every file below a folder is read with its path relative to the folder', async (t) => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'ecosystem-ui-release-'));
+  const keysOf = (files: Map<string, Uint8Array>): string[] => [...files.keys()].sort(byBytes);
+  try {
+    mkdirSync(path.join(folder, 'types'));
+    mkdirSync(path.join(folder, 'empty'));
+    mkdirSync(path.join(folder, 'types', 'deep'));
+    writeFileSync(path.join(folder, 'types', 'index.ts'), 'export {};\n');
+    writeFileSync(path.join(folder, 'types', 'deep', 'index.ts'), 'deep\n');
+    writeFileSync(path.join(folder, 'README.md'), '# readme\n');
+    const filesBeforeTheLinks = await readFolder(folder);
+    assert.deepEqual(keysOf(filesBeforeTheLinks), ['README.md', 'types/deep/index.ts', 'types/index.ts']);
+    assert.equal(filesBeforeTheLinks.size, 3);
+    assert.equal(new TextDecoder().decode(filesBeforeTheLinks.get('types/deep/index.ts') ?? new Uint8Array()), 'deep\n');
+    assert.deepEqual(keysOf(filesBeforeTheLinks).filter((key) => key.startsWith('empty')), []);
+    assert.equal(new TextDecoder().decode(filesBeforeTheLinks.get('types/index.ts') ?? new Uint8Array()), 'export {};\n');
+    await assert.rejects(readFolder(path.join(folder, 'missing')), { code: 'ENOENT' });
+    try {
+      const kind = process.platform === 'win32' ? 'junction' : 'dir';
+      symlinkSync(path.join(folder, 'types'), path.join(folder, 'link'), kind);
+      symlinkSync(path.join(folder, 'missing-target'), path.join(folder, 'broken'), 'file');
+      symlinkSync(folder, path.join(folder, 'types', 'back'), kind);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EACCES') throw error;
+      t.skip(`the file system refuses a link (${code}); the half of this case that reads the links was not run`);
+      return;
+    }
+    const warnings: string[] = [];
+    const filesWithThreeLinks = await readFolder(folder, (message) => warnings.push(message));
+    // A link to a folder, a broken link and a link back to the root add no entry: the keys are those of the reading before the links.
+    assert.deepEqual(keysOf(filesWithThreeLinks), keysOf(filesBeforeTheLinks));
+    assert.equal(filesWithThreeLinks.size, 3);
+    assert.equal(warnings.length, 3);
+    assert.deepEqual(new Set(warnings.map((message) => message.split(':')[0])), new Set(['broken', 'link', 'types/back']));
+    assert.match(warnings.find((message) => message.startsWith('broken:')) ?? '', /ENOENT/);
+    assert.match(warnings.find((message) => message.startsWith('link:')) ?? '', /a link to a folder; it is not read/);
+    assert.match(warnings.find((message) => message.startsWith('types/back:')) ?? '', /a link to a folder; it is not read/);
+    symlinkSync(path.join(folder, 'README.md'), path.join(folder, 'readme-link'), 'file');
+    const warningsOfTheFour: string[] = [];
+    const filesWithFourLinks = await readFolder(folder, (message) => warningsOfTheFour.push(message));
+    // A link to a regular file is read like the file: it adds its own key alone, with the bytes of the file it points to, and no warning.
+    assert.deepEqual(keysOf(filesWithFourLinks), ['README.md', 'readme-link', 'types/deep/index.ts', 'types/index.ts']);
+    assert.equal(filesWithFourLinks.size, 4);
+    const linkedBytes = filesWithFourLinks.get('readme-link') ?? new Uint8Array();
+    const readmeBytes = filesWithFourLinks.get('README.md') ?? new Uint8Array();
+    // Two arrays (each file is read into its own), equal in length and in every byte.
+    assert.notStrictEqual(linkedBytes, readmeBytes);
+    assert.equal(linkedBytes.length, readmeBytes.length);
+    assert.ok(linkedBytes.every((byte, index) => byte === readmeBytes[index]));
+    assert.equal(new TextDecoder().decode(linkedBytes), '# readme\n');
+    assert.equal(warningsOfTheFour.length, 3);
+    assert.deepEqual(new Set(warningsOfTheFour.map((message) => message.split(':')[0])), new Set(['broken', 'link', 'types/back']));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  assert.equal(existsSync(folder), false);
+});
