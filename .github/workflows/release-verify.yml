@@ -1,0 +1,149 @@
+# UI-REQ-007 (the release rule): every published release is checked once, read-only, when it is published and on
+# dispatch: the tag is an annotated tag whose SSH signature is made by the release signer's key (git tag -v against
+# the key the repository holds as its variable RELEASE_SIGNERS, set by the repository's owner), the release is
+# published and immutable, each
+# unpacked archive equals the blobs of the tag's commit file by file, and SHA256SUMS names the two archives. This
+# workflow writes nothing: it never changes the release, the tag or the repository.
+# The job checks out the head of the default branch (it carries this workflow) with the full history of every branch
+# and tag; the tag, its commit and its blobs are read from that history by git alone: no file of any branch is executed
+# by this workflow (git and GNU coreutils alone read the assets).
+name: release verify
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag (vX.Y.Z) of the published release to verify
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.event.release.id || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify the published release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: "The tag is an annotated tag whose SSH signature is made by the release signer's key (git tag -v: exit 0 only for a good signature)"
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_SIGNERS: ${{ vars.RELEASE_SIGNERS }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG"
+          test "$(git cat-file -t "$TAG")" = tag
+          git cat-file tag "$TAG" | grep -q -- '-----BEGIN SSH SIGNATURE-----'
+          # the release signer's public key is held by the repository itself (its variable RELEASE_SIGNERS, set by the
+          # repository's owner), not by a file of a branch: a change of a branch cannot change who may sign a release
+          test -n "$RELEASE_SIGNERS"
+          # one line without a carriage return: git reads the file line by line, and a value pasted from a Windows
+          # editor could end its line with one, which no key line of the file would then match
+          if [[ "$RELEASE_SIGNERS" == *$'\r'* ]]; then
+            echo "the variable RELEASE_SIGNERS holds a carriage return" >&2
+            exit 1
+          fi
+          printf '%s\n' "$RELEASE_SIGNERS" > "$RUNNER_TEMP/allowed_signers"
+          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed_signers" \
+            tag -v "$TAG" > "$RUNNER_TEMP/tag-verify.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/tag-verify.txt"; exit 1; }
+          cat "$RUNNER_TEMP/tag-verify.txt"
+      # The release is checked against the commit of its tag, not against its target field: a draft created under an
+      # existing tag keeps the default branch as its target field, and the publication uses the tag's commit.
+      - id: release
+        name: The release is published, immutable, with three assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          # Five lines of the tag, selected inside gh's jq by the equality of two JSON strings (the tag read from the
+          # environment variable TAG): the release's id, its draft flag, its immutable flag, the count of its assets and
+          # the commit it targets, one per line; a line is a whole field, as each is a number, true, false or a SHA
+          release="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | (.id | tostring), (.draft | tostring), (.immutable | tostring), (.assets | length | tostring), (.target_commitish | tostring)')"
+          mapfile -t lines <<<"$release"
+          test "${#lines[@]}" = 5 || { echo "the tag names $(( ${#lines[@]} / 5 )) releases, exactly one is required" >&2; exit 1; }
+          test "${lines[1]}" = false
+          test "${lines[2]}" = true
+          test "${lines[3]}" = 3
+          # the release must be the commit the tag names, read from the history the job checked out
+          test "${lines[4]}" = "$(git rev-parse --verify "$TAG^{commit}")"
+          # the next step downloads from this release's id, so no later lookup by tag can name another release
+          echo "id=${lines[0]}" >> "$GITHUB_OUTPUT"
+      - name: Download the assets; check each unpacked archive against the blobs of the tag's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse --verify "$TAG^{commit}")"
+          grep -Eqx '[0-9a-f]{40}' <<<"$sha"
+          id="${{ steps.release.outputs.id }}"
+          grep -Eqx '[0-9]+' <<<"$id"
+          rm -rf "$RUNNER_TEMP/assets" "$RUNNER_TEMP/unpacked"
+          mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/unpacked/tar" "$RUNNER_TEMP/unpacked/zip"
+          # the release's three assets by the id, the name and the size the API lists under the release's id: three lines
+          # per asset (id, name, size), so a name is a whole line whatever it holds
+          gh api "repos/$GH_REPO/releases/$id" --jq '.assets[] | (.id | tostring), .name, (.size | tostring)' > "$RUNNER_TEMP/assets.txt"
+          test "$(wc -l < "$RUNNER_TEMP/assets.txt")" = 9
+          while IFS= read -r -u 3 asset && IFS= read -r -u 3 name && IFS= read -r -u 3 size; do
+            gh api "repos/$GH_REPO/releases/assets/$asset" -H "Accept: application/octet-stream" > "$RUNNER_TEMP/assets/$name"
+            test "$(wc -c < "$RUNNER_TEMP/assets/$name")" = "$size"
+          done 3< "$RUNNER_TEMP/assets.txt"
+          # three files, none empty: SHA256SUMS, one tar archive, one zip archive
+          count="$(ls -A "$RUNNER_TEMP/assets" | wc -l)"
+          tars=( "$RUNNER_TEMP"/assets/*.tar )
+          zips=( "$RUNNER_TEMP"/assets/*.zip )
+          if [ "$count" != 3 ] || [ ! -s "$RUNNER_TEMP/assets/SHA256SUMS" ] || [ "${#tars[@]}" != 1 ] || [ ! -s "${tars[0]}" ] \
+            || [ "${#zips[@]}" != 1 ] || [ ! -s "${zips[0]}" ]; then
+            ls -la "$RUNNER_TEMP/assets"
+            echo "::error::the release must hold exactly three files, none empty: SHA256SUMS, one tar archive and one zip archive"
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/assets" && sha256sum --check --strict SHA256SUMS)
+          tar -xf "$RUNNER_TEMP"/assets/*.tar -C "$RUNNER_TEMP/unpacked/tar"
+          unzip -q "$RUNNER_TEMP"/assets/*.zip -d "$RUNNER_TEMP/unpacked/zip"
+          # No file of any branch runs in this check: git and GNU coreutils alone read the unpacked archives. The
+          # package of a release is the tree of the tag's commit without the folder labview/ and the files of type .vi
+          # (the rule of the package, the function excludedFromPackage of src/release.ts, applied here as the two
+          # patterns of grep), so the rows kept here are the blobs of the other paths. Every file of each unpacked
+          # archive is compared with the blob of the commit at the same path: git hash-object --no-filters of the
+          # file gives the id git ls-tree lists, and a file of the package that is missing, or a file that is not in
+          # the package, is a line of the difference (diff of the two lists sorted the same way; its exit status alone
+          # decides). A path that holds a new line would be read as two paths here; the package holds none (every
+          # path of the commit is one line of git ls-tree)
+          git ls-tree -r --format='%(objectname) %(path)' "$sha" \
+            | grep -Ev '^[0-9a-f]{40} (labview/|.*[.]vi$)' > "$RUNNER_TEMP/rows"
+          test -s "$RUNNER_TEMP/rows"
+          LC_ALL=C sort -o "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows"
+          for kind in tar zip; do
+            folder="$(ls -A "$RUNNER_TEMP/unpacked/$kind")"
+            test "$(ls -A "$RUNNER_TEMP/unpacked/$kind" | wc -l)" = 1
+            (cd "$RUNNER_TEMP/unpacked/$kind/$folder" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$RUNNER_TEMP/files-$kind"
+            test -s "$RUNNER_TEMP/files-$kind"
+            : > "$RUNNER_TEMP/rows-$kind"
+            while IFS= read -r path; do
+              printf '%s %s\n' "$(git hash-object --no-filters "$RUNNER_TEMP/unpacked/$kind/$folder/$path")" "$path" >> "$RUNNER_TEMP/rows-$kind"
+            done < "$RUNNER_TEMP/files-$kind"
+            LC_ALL=C sort -o "$RUNNER_TEMP/rows-$kind" "$RUNNER_TEMP/rows-$kind"
+            diff "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows-$kind" \
+              || { echo "the $kind archive differs from the commit $sha: the lines above name the paths" >&2; exit 1; }
+          done
+          echo "verified: release $TAG at $sha, immutable, three assets, every file equal to its blob"
