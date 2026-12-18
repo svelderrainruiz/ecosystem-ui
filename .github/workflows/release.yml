@@ -173,11 +173,27 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/unpacked/tar" "$RUNNER_TEMP/unpacked/zip"
-          tar -xf "$RUNNER_TEMP"/pack/*.tar -C "$RUNNER_TEMP/unpacked/tar"
-          unzip -q "$RUNNER_TEMP"/pack/*.zip -d "$RUNNER_TEMP/unpacked/zip"
-          folder="$(tar -tf "$RUNNER_TEMP"/pack/*.tar | head -n 1 | cut -d/ -f1)"
-          npm run release-check -- "$SHA" "$RUNNER_TEMP/unpacked/tar/$folder"
-          npm run release-check -- "$SHA" "$RUNNER_TEMP/unpacked/zip/$folder"
+          # one archive of each kind by name before one is read (nullglob: a name that matches nothing matches nothing)
+          shopt -s nullglob
+          tars=( "$RUNNER_TEMP"/pack/*.tar ); zips=( "$RUNNER_TEMP"/pack/*.zip )
+          test "${#tars[@]}" = 1 && test "${#zips[@]}" = 1 \
+            || { echo "the package holds ${#tars[@]} tar archives and ${#zips[@]} zip archives: one of each is required" >&2; exit 1; }
+          tar -xf "${tars[0]}" -C "$RUNNER_TEMP/unpacked/tar"
+          unzip -q "${zips[0]}" -d "$RUNNER_TEMP/unpacked/zip"
+          # The name of the top folder is read from package.json of the released commit, the file the package rule
+          # of src/release.ts names it by (<name>-<version>). node reads the entries of each unpacked folder
+          # with readdirSync, which lists a hidden entry like any other: an archive is accepted only when it
+          # unpacks to that one entry, and the entry is a folder (a hidden file beside the folder counts as a second
+          # entry and is refused; a file named like the folder is refused; the package of a release holds neither).
+          # stops after the first line closes the pipe, and GNU tar then ends with "stdout: write error"
+          # (measured on the runner image ubuntu-24.04, run 50290216014).
+          git show "$SHA:package.json" > "$RUNNER_TEMP/package.json"
+          folder="$(node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '-' + p.version" < "$RUNNER_TEMP/package.json")"
+          test -n "$folder"
+          for kind in tar zip; do
+            DIR="$RUNNER_TEMP/unpacked/$kind" NAME="$folder" KIND="$kind" node -e 'const fs = require("fs"); const dir = process.env.DIR, name = process.env.NAME, got = fs.readdirSync(dir); if (got.length !== 1 || got[0] !== name || !fs.statSync(dir + "/" + name).isDirectory()) { console.error("the " + process.env.KIND + " archive unpacks to " + got.length + " entries (" + got.join(", ") + "): the one folder " + name + " is required"); process.exit(1); }'
+            npm run release-check -- "$SHA" "$RUNNER_TEMP/unpacked/$kind/$folder"
+          done
           (cd "$RUNNER_TEMP/pack" && sha256sum --check --strict SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
