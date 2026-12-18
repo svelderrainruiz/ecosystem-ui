@@ -3,21 +3,26 @@
 # No job of this workflow creates, signs or pushes a tag: the tag is signed with an SSH key and pushed by the
 # operator before the publication (a draft release makes no tag; GitHub makes a tag at the publication only when no
 # tag of that name exists).
-# Dispatched with action = candidate (build and check the package of a commit; read-only) or draft (create the draft
-# release of the tag named by the dispatch, at the commit it names, with the package and the notes file it names).
-# Every job checks out the head of the default branch (it carries these workflows and the release commands
-# src/release-cli.ts) with the full history of every branch and tag; the released commit and the tag are read
-# from that history. The commands read the repository that holds them. A tag given as the input tag names the
-# released commit; it must be an annotated tag whose SSH signature is good (git tag -v).
+# Dispatched with action = candidate (build and check the package of a commit; read-only), draft (create the draft
+# release of the tag named by the dispatch, at the commit it names, with the package and the notes file it names) or
+# publish (the package job checks the signed tag and builds the package of the tag's commit with a token that
+# cannot write a release; the publish job then compares GitHub's SHA-256 digests of the three assets of the draft
+# release of the tag with that package, downloading no asset, and publishes the draft; it checks no signature itself
+# and runs no code).
+# Every job that runs the release commands checks out the head of the default branch (it carries these workflows and
+# the release commands src/release-cli.ts) with the full history of every branch and tag; the released commit and the
+# tag are read from that history. The commands read the repository that holds them. The job publish of the action
+# publish checks out no commit and runs no code of the repository. A tag given as the input tag names the released
+# commit; it must be an annotated tag whose SSH signature is good (git tag -v).
 name: release
 
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "candidate: build and check the package of a commit; draft: create the draft release at a commit"
+        description: "candidate: build and check the package of a commit; draft: create the draft release at a commit; publish: compare the draft release of the tag with the package and publish it"
         type: choice
-        options: [candidate, draft]
+        options: [candidate, draft, publish]
         required: true
       commit:
         description: "The released commit (a full 40-character SHA, on a branch or a tag of the repository). Empty: the head of the default branch."
@@ -25,7 +30,7 @@ on:
         required: false
         default: ""
       tag:
-        description: "The release tag (vX.Y.Z), required for the action draft: GitHub's dispatch form cannot make an input required for some choices of the action only, so the first step of the draft job ends the run with a message when the tag is empty; for every action, the commit the tag names is the released commit"
+        description: "The release tag (vX.Y.Z), required for the actions draft and publish: GitHub's dispatch form cannot make an input required for some choices of the action only, so the first step of the draft job and of the publish job ends the run with a message when the tag is empty; for every action, the commit the tag names is the released commit"
         type: string
         required: false
         default: ""
@@ -128,8 +133,13 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           TAG: ${{ inputs.tag }}
+          ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
+          if [ "$ACTION" = publish ] && [ -z "$TAG" ]; then
+            echo "the action publish needs the input tag (the tag that names the released commit)" >&2
+            exit 1
+          fi
           if [ -n "$TAG" ]; then
             # the tag names the released commit; a name that is no tag of this checkout (fetched with the whole
             # history and every tag) fails here, before any step builds the package
@@ -252,3 +262,219 @@ jobs:
             echo "draft $TAG at $COMMIT (no tag yet), three assets"
           fi
 
+  publish:
+    name: check the draft against the fresh package and publish it
+    if: inputs.action == 'publish'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # write is the lowest level that lists drafts and publishes one (GitHub's permissions: one level per scope, write
+      # includes read): a token of read level lists no draft (GitHub's documentation for the list; the GitHub CLI's issue
+      # 3037, read 2026-12-18). The token reaches gh alone (GH_TOKEN of the steps); this job writes no tag and no commit
+      # and runs no code: every command is a read of the API, the artifact download, or the one PATCH of the draft flag.
+      # A branch or tag of the repository that is compromised changes neither this job (it checks out no commit: its
+      # steps are those of this file on the default branch, dispatched by the operator) nor what it compares: the package
+      # of the commit the signed tag names, built by the package job after its signature step. A draft made by anyone
+      # with write access is published only when its target and its three digests equal that package.
+      contents: write
+    steps:
+      # This job runs no code of the repository, checks out no commit and downloads no asset: it reads the draft of the
+      # tag by id, compares GitHub's digests of its three assets with the fresh package of this run and publishes by id.
+      # A failed call of the API fails the run before the publication (the job retries nothing; the operator dispatches
+      # again); who made the draft does not matter, its bytes do: a draft is published only at the tag's commit, with
+      # its three assets equal to the fresh package, digest by digest.
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: ${{ runner.temp }}/fresh
+      - id: draft
+        name: One draft release with three assets exists for the tag and targets the tag's commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG" || { echo "the publish action names no tag: the dispatch's input tag is empty" >&2; exit 1; }
+          # One call with --paginate reads every page of the releases (a failed request ends gh with an exit status other than 0,
+          # which the || below turns into this step's failure, never into an empty list); gh's jq runs on each page and prints
+          # the ids of the tag's drafts at the commit the package job built (the list's target_commitish is the text the draft
+          # was created with: the full sha when the draft job of this workflow made it; a draft at another target and a
+          # published release of the tag are neither compared nor published). The API's list has no filter for drafts
+          # (per_page and page only); the permissions of this job say why its level is the lowest that lists them; the draft
+          # flag is read again by id. The file of the ids exists from the start, empty: the count below reads it when no page
+          # holds a draft.
+          : > "$RUNNER_TEMP/draft-ids"
+          gh api --paginate \
+            -H "Accept: application/vnd.github+json" \
+            "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == true and .tag_name == env.TAG and .target_commitish == env.COMMIT) | .id' > "$RUNNER_TEMP/page" \
+            || { echo "the list of the releases failed; gh's message stands above" >&2; exit 1; }
+          # mapfile -t splits at new lines and drops them: one line per id (the ids of the tag's drafts alone; gh's jq prints
+          # the integer id of each selected release, never a name or a digest), so the line count is the count of drafts of
+          # the tag; the digits check below refuses any other line; an empty file gives an array of no element (measured:
+          # exit 1).
+          mapfile -t lines < "$RUNNER_TEMP/page"
+          if [ "${#lines[@]}" -eq 0 ]; then
+            echo "no draft release of the tag at the commit the package job built is listed among the releases of the repository; gh's jq selects the drafts of that tag at that commit only" >&2
+            exit 1
+          fi
+          for id in "${lines[@]}"; do
+            grep -Eqx '[0-9]+' <<<"$id" || { echo "an id of a draft release is not a number: $id" >&2; exit 1; }
+          done
+          echo "${#lines[@]} draft id(s) of the tag listed"
+          printf '%s\n' "${lines[@]}" > "$RUNNER_TEMP/draft-ids"
+          count="$(grep -c . "$RUNNER_TEMP/draft-ids" || true)"
+          if [ "$count" != 1 ]; then
+            echo "the tag names $count draft releases at the commit the package job built, exactly one is required (the operator's word decides which draft; this step removes none)" >&2
+            exit 1
+          fi
+          # Six lines of that draft, read by its id: id, draft flag, tag name, count of assets, the assets (id, name, size,
+          # digest as one JSON text), target commit; jq's tostring prints a flag as true or false and a count as digits; a tag
+          # name holds no control character (git refuses them); a failed call of the list or of a read by id stops the job
+          # with a message.
+          release="$(gh api "repos/$GH_REPO/releases/$(cat "$RUNNER_TEMP/draft-ids")" \
+            --jq '(.id | tostring), (.draft | tostring), .tag_name, (.assets | length | tostring), ([.assets[] | {id, name, size, digest}] | tojson), (.target_commitish | tostring)')" \
+            || { echo "the draft read by its id failed; gh's message stands above" >&2; exit 1; }
+          mapfile -t lines <<<"$release"
+          if [ "${#lines[@]}" != 6 ]; then
+            echo "the draft read by its id gives ${#lines[@]} lines, six are required" >&2
+            exit 1
+          fi
+          test "${lines[1]}" = true || { echo "the release ${lines[0]} is not a draft (its draft flag reads ${lines[1]}): nothing is published" >&2; exit 1; }
+          test "${lines[2]}" = "$TAG"
+          # the accepted count is three; any other count stops this step
+          case "${lines[3]}" in
+            3) ;;
+            *) echo "the draft holds ${lines[3]} assets, three are required" >&2; exit 1 ;;
+          esac
+          # the draft targets the commit the package job built (the output of its sha step), the package compared below
+          test "${lines[5]}" = "$COMMIT" || { echo "the draft targets ${lines[5]}, not the commit the package job built ($COMMIT)"; exit 1; }
+          # the draft's asset names, one per line, read by the same id; each fresh name (the package's three files,
+          # downloaded before this step) is one of them, and the draft holds three assets
+          # gh api reads GH_TOKEN of this step's environment for every call above and below
+          gh api "repos/$GH_REPO/releases/${lines[0]}" --jq '.assets[].name' > "$RUNNER_TEMP/asset-names" \
+            || { echo "the read of the draft's asset names failed; gh's message stands above" >&2; exit 1; }
+          fresh=( "$RUNNER_TEMP"/fresh/* )
+          # the accepted count is three; any other count stops this step
+          case "${#fresh[@]}" in
+            3) ;;
+            *) echo "the fresh package holds ${#fresh[@]} files, three are required" >&2; exit 1 ;;
+          esac
+          # the package's names: ecosystem-ui-types-<version>.tar, ecosystem-ui-types-<version>.zip, SHA256SUMS (src/release.ts)
+          for built in "${fresh[@]}"; do
+            grep -Fxq -- "$(basename "$built")" "$RUNNER_TEMP/asset-names"
+          done
+          # the next steps use this id, so no later lookup by tag can name another release
+          echo "id=${lines[0]}" >> "$GITHUB_OUTPUT"
+      - name: "The draft's three assets hold the bytes of the fresh package of the tag's commit (SHA-256 digests)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          grep -Eqx '[0-9]+' <<<"$ID"
+          fresh=( "$RUNNER_TEMP"/fresh/* )
+          test "${#fresh[@]}" = 3 || { echo "the fresh package holds ${#fresh[@]} files, three are required" >&2; exit 1; }
+          # the fresh package as downloaded, checked as its job checked it before the upload: SHA256SUMS against its own files
+          # this job runs on ubuntu-24.04 (runs-on above), whose sha256sum is the GNU coreutils tool; its version line is read
+          # before the first use, so a tool of another form ends this step
+          sha256sum --version | head -n 1 | grep -q 'GNU coreutils' \
+            || { echo "sha256sum is not the GNU coreutils tool of the image: $(sha256sum --version | head -n 1)" >&2; exit 1; }
+          (cd "$RUNNER_TEMP/fresh" && sha256sum --check --strict SHA256SUMS > /dev/null)
+          # GitHub's digest of an asset is the SHA-256 of the bytes it stores, as the text "sha256:" and 64 hex
+          # characters (read from the API on 2026-12-18; the step builds the same text from the fresh file): equal digests
+          # mean the draft holds that file's bytes; any other text stops the publication. No asset is downloaded; a draft
+          # after the step before fails by id. Each fresh name (the step before checked each of them against the draft's
+          # names) is read by id together with the digest of the asset of that name: the name is given to jq as the value of
+          # the environment variable RELEASE_ASSET_NAME (jq's env object, read with gh 2.105.0), and the jq program is
+          # one constant single-quoted text, so no character of a name reaches the jq program or the shell; an empty
+          # answer (no asset of that name) stops the step, and the answer must be exactly one line. The form of a draft's digest is checked first (the whole answer, from its first to its last character: sha256: and 64 hex digits, upper or
+          # lower case); both digests are written to lower case by the same tr command before the comparison; the fresh
+          # file's digest is the first word of the line of sha256sum (bash's read takes the words of the line), the draft's
+          # digest loses its prefix: the two texts compared carry the 64 digits alone, in lower case. The file digests holds
+          # the three digests, one per line, in the order of the fresh names (the sorted names of the folder); the next two
+          # steps read them again in that order, before the write and after it.
+          checked=0
+          : > "$RUNNER_TEMP/digests"
+          for built in "${fresh[@]}"; do
+            name="$(basename "$built")"
+            digest="$(RELEASE_ASSET_NAME="$name" gh api -H "Accept: application/vnd.github+json" "repos/$GH_REPO/releases/$ID" \
+              --jq '.assets[] | select(.name == env.RELEASE_ASSET_NAME) | .digest')" \
+              || { echo "the read of the draft's digest of $name failed; gh's message stands above" >&2; exit 1; }
+            test -n "$digest" \
+              || { echo "the read by id $ID answered no line for an asset named $name" >&2; exit 1; }
+            test "$(grep -c . <<<"$digest")" = 1 \
+              || { echo "the draft holds $(grep -c . <<<"$digest") assets named $name, one is required" >&2; exit 1; }
+            [[ "$digest" =~ ^sha256:[0-9a-fA-F]{64}$ ]] \
+              || { echo "the digest of $name is not of the API's form (sha256: and 64 hexadecimal digits): $digest" >&2; exit 1; }
+            read -r fresh_sum _ <<<"$(sha256sum "$built")"
+            fresh_sum="$(printf '%s\n' "$fresh_sum" | tr 'A-F' 'a-f')"
+            draft_sum="$(printf '%s\n' "${digest#sha256:}" | tr 'A-F' 'a-f')"
+            test "$fresh_sum" = "$draft_sum" \
+              || { echo "the draft's $name is not the fresh package's file (digest $digest)" >&2; exit 1; }
+            printf '%s\n' "$digest" >> "$RUNNER_TEMP/digests"
+            checked=$((checked + 1))
+          done
+          test "$checked" = 3 || { echo "$checked digests checked, three are required" >&2; exit 1; }
+      - name: Publish the draft release (by its id; the release is immutable once published)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          grep -Eqx '[0-9]+' <<<"$ID"
+          # the digests of the draft's assets, read once more by the same id right before the one write, each by the name of
+          # a fresh file as the step before read it, and compared with the three lines that step wrote (cmp of the two files,
+          # read in the same order of names): the draft that is published is the one whose three digests were verified, or
+          # nothing is published
+          fresh=( "$RUNNER_TEMP"/fresh/* )
+          : > "$RUNNER_TEMP/digests-before-write"
+          for built in "${fresh[@]}"; do
+            name="$(basename "$built")"
+            RELEASE_ASSET_NAME="$name" gh api -H "Accept: application/vnd.github+json" "repos/$GH_REPO/releases/$ID" \
+              --jq '.assets[] | select(.name == env.RELEASE_ASSET_NAME) | .digest' >> "$RUNNER_TEMP/digests-before-write" \
+              || { echo "the read of the draft's digest of $name before the write failed; gh's message stands above" >&2; exit 1; }
+          done
+          cmp -s "$RUNNER_TEMP/digests" "$RUNNER_TEMP/digests-before-write" \
+            || { echo "the draft's assets changed after their digests were checked: nothing is published" >&2; exit 1; }
+          # the draft release this job checked, by its id: the same release the next step reads back; its draft flag
+          # is read once more by that id right before the one write, so a release that is no longer a draft is not written
+          test "$(gh api "repos/$GH_REPO/releases/$ID" --jq '.draft | tostring')" = true \
+            || { echo "the release $ID is no longer a draft: nothing is published" >&2; exit 1; }
+          gh api -X PATCH "repos/$GH_REPO/releases/$ID" -F draft=false > /dev/null
+      - name: "Read back: published and immutable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          id="${{ steps.draft.outputs.id }}"
+          grep -Eqx '[0-9]+' <<<"$id"
+          # draft flag, immutable flag, publication time, count of assets: the same release, read by its id
+          release="$(gh api "repos/$GH_REPO/releases/$id" \
+            --jq '(.draft | tostring), (.immutable | tostring), (.published_at | tostring), (.assets | length | tostring)')"
+          mapfile -t lines <<<"$release"
+          test "${#lines[@]}" = 4
+          test "${lines[0]}" = false
+          test "${lines[1]}" = true
+          test "${lines[2]}" != null
+          test "${lines[3]}" = 3
+          # the digests of the published release's assets, read once more, each by the name of a fresh file as the digest
+          # step read it, and compared with the three lines that step wrote (cmp of the two files, read in the same order
+          # of names): immutable once published, the release keeps these assets
+          fresh=( "$RUNNER_TEMP"/fresh/* )
+          : > "$RUNNER_TEMP/digests-published"
+          for built in "${fresh[@]}"; do
+            name="$(basename "$built")"
+            RELEASE_ASSET_NAME="$name" gh api "repos/$GH_REPO/releases/$id" \
+              --jq '.assets[] | select(.name == env.RELEASE_ASSET_NAME) | .digest' >> "$RUNNER_TEMP/digests-published" \
+              || { echo "the read of the published release's digest of $name failed; gh's message stands above" >&2; exit 1; }
+          done
+          cmp -s "$RUNNER_TEMP/digests" "$RUNNER_TEMP/digests-published" \
+            || { echo "the published release's assets differ from the verified package" >&2; exit 1; }
+          echo "published at ${lines[2]}"
