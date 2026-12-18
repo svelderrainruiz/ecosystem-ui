@@ -1,12 +1,10 @@
 # UI-REQ-007 (the release rule): every published release is checked once, read-only, when it is published and on
 # dispatch: the tag is an annotated tag whose SSH signature is made by the release signer's key (git tag -v against
-# the key the repository holds as its variable RELEASE_SIGNERS, set by the repository's owner), the release is
-# published and immutable, each
-# unpacked archive equals the blobs of the tag's commit file by file, and SHA256SUMS names the two archives. This
-# workflow writes nothing: it never changes the release, the tag or the repository.
-# The job checks out the head of the default branch (it carries this workflow) with the full history of every branch
-# and tag; the tag, its commit and its blobs are read from that history by git alone: no file of any branch is executed
-# by this workflow (git and GNU coreutils alone read the assets).
+# the key the repository holds as its variable RELEASE_SIGNERS, set by its repository's owner), the release is
+# published and immutable, each unpacked archive equals the blobs of the tag's commit file by file, and SHA256SUMS
+# names the two archives. This workflow writes nothing. It checks out the head of the default branch (it carries
+# this workflow) with the full history; the tag, its commit and its blobs are read from that history by git alone,
+# and no file of any branch is executed (git and GNU coreutils alone read the assets).
 name: release verify
 
 on:
@@ -48,11 +46,9 @@ jobs:
           test -n "$TAG"
           test "$(git cat-file -t "$TAG")" = tag
           git cat-file tag "$TAG" | grep -q -- '-----BEGIN SSH SIGNATURE-----'
-          # the release signer's public key is held by the repository itself (its variable RELEASE_SIGNERS, set by the
-          # repository's owner), not by a file of a branch: a change of a branch cannot change who may sign a release
+          # the signer's public key is held by the repository (its variable RELEASE_SIGNERS), not by a file of a branch
           test -n "$RELEASE_SIGNERS"
-          # one line without a carriage return: git reads the file line by line, and a value pasted from a Windows
-          # editor could end its line with one, which no key line of the file would then match
+          # one line without a carriage return: git reads the file line by line and would match no key line of it
           if [[ "$RELEASE_SIGNERS" == *$'\r'* ]]; then
             echo "the variable RELEASE_SIGNERS holds a carriage return" >&2
             exit 1
@@ -72,9 +68,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           set -euo pipefail
-          # Five lines of the tag, selected inside gh's jq by the equality of two JSON strings (the tag read from the
-          # environment variable TAG): the release's id, its draft flag, its immutable flag, the count of its assets and
-          # the commit it targets, one per line; a line is a whole field, as each is a number, true, false or a SHA
+          # five lines of the tag (selected inside gh's jq by the equality of two JSON strings): id, draft flag,
+          # immutable flag, count of assets, target commit, one per line
           release="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
             --jq '.[] | select(.tag_name == env.TAG) | (.id | tostring), (.draft | tostring), (.immutable | tostring), (.assets | length | tostring), (.target_commitish | tostring)')"
           mapfile -t lines <<<"$release"
@@ -99,51 +94,61 @@ jobs:
           grep -Eqx '[0-9]+' <<<"$id"
           rm -rf "$RUNNER_TEMP/assets" "$RUNNER_TEMP/unpacked"
           mkdir -p "$RUNNER_TEMP/assets" "$RUNNER_TEMP/unpacked/tar" "$RUNNER_TEMP/unpacked/zip"
-          # the release's three assets by the id, the name and the size the API lists under the release's id: three lines
-          # per asset (id, name, size), so a name is a whole line whatever it holds
+          # the assets by id, name and size under the release's id: three lines per asset, so a name is a whole line
           gh api "repos/$GH_REPO/releases/$id" --jq '.assets[] | (.id | tostring), .name, (.size | tostring)' > "$RUNNER_TEMP/assets.txt"
           test "$(wc -l < "$RUNNER_TEMP/assets.txt")" = 9
           while IFS= read -r -u 3 asset && IFS= read -r -u 3 name && IFS= read -r -u 3 size; do
             gh api "repos/$GH_REPO/releases/assets/$asset" -H "Accept: application/octet-stream" > "$RUNNER_TEMP/assets/$name"
             test "$(wc -c < "$RUNNER_TEMP/assets/$name")" = "$size"
           done 3< "$RUNNER_TEMP/assets.txt"
-          # three files, none empty: SHA256SUMS, one tar archive, one zip archive
-          count="$(ls -A "$RUNNER_TEMP/assets" | wc -l)"
+          # three files, none empty: SHA256SUMS, one tar archive, one zip archive, the release rule of this package
+          # (UI-REQ-007 of its wiki); nullglob makes the counts of the archives counts of files
+          shopt -s nullglob
+          count="$(find "$RUNNER_TEMP/assets" -maxdepth 1 -type f | wc -l)"
           tars=( "$RUNNER_TEMP"/assets/*.tar )
           zips=( "$RUNNER_TEMP"/assets/*.zip )
           if [ "$count" != 3 ] || [ ! -s "$RUNNER_TEMP/assets/SHA256SUMS" ] || [ "${#tars[@]}" != 1 ] || [ ! -s "${tars[0]}" ] \
             || [ "${#zips[@]}" != 1 ] || [ ! -s "${zips[0]}" ]; then
             ls -la "$RUNNER_TEMP/assets"
-            echo "::error::the release must hold exactly three files, none empty: SHA256SUMS, one tar archive and one zip archive"
+            echo "::error::the release must hold exactly three files, none empty: SHA256SUMS, one tar archive and one zip archive (it holds ${count} files, ${#tars[@]} tar archives and ${#zips[@]} zip archives)"
             exit 1
           fi
           (cd "$RUNNER_TEMP/assets" && sha256sum --check --strict SHA256SUMS)
           tar -xf "$RUNNER_TEMP"/assets/*.tar -C "$RUNNER_TEMP/unpacked/tar"
           unzip -q "$RUNNER_TEMP"/assets/*.zip -d "$RUNNER_TEMP/unpacked/zip"
-          # No file of any branch runs in this check: git and GNU coreutils alone read the unpacked archives. The
-          # package of a release is the tree of the tag's commit without the folder labview/ and the files of type .vi
-          # (the rule of the package, the function excludedFromPackage of src/release.ts, applied here as the two
-          # patterns of grep), so the rows kept here are the blobs of the other paths. Every file of each unpacked
-          # archive is compared with the blob of the commit at the same path: git hash-object --no-filters of the
-          # file gives the id git ls-tree lists, and a file of the package that is missing, or a file that is not in
-          # the package, is a line of the difference (diff of the two lists sorted the same way; its exit status alone
-          # decides). A path that holds a new line would be read as two paths here; the package holds none (every
-          # path of the commit is one line of git ls-tree)
-          git ls-tree -r --format='%(objectname) %(path)' "$sha" \
-            | grep -Ev '^[0-9a-f]{40} (labview/|.*[.]vi$)' > "$RUNNER_TEMP/rows"
-          test -s "$RUNNER_TEMP/rows"
-          LC_ALL=C sort -o "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows"
+          # The package of a release is the tree of the tag's commit without the folder labview/ and the files of
+          # type .vi (excludedFromPackage of src/release.ts, case-sensitive as there: a file named .VI is a file of the
+          # package); two calls of grep -z -v -E drop the records of those paths. Each file of an unpacked archive is
+          # compared with the blob of the commit at the same path (a record: blob id, space, path, null byte); a file
+          # missing or a file more is refused by the count of the records and by cmp. The measurements of these rules
+          # are in the message of the commit that wrote them.
+          git ls-tree -r -z "$sha" | sed -z 's/^\([0-7]\{6\}\) [a-z]* \([0-9a-f]\{40\}\)\t/\2 /' > "$RUNNER_TEMP/rows-all"
+          # grep exits 1 when it keeps no row and 2 on an error: every status above 1 ends the step with that status
+          # in its message, and an empty set of kept rows is refused (the package of a release holds files)
+          LC_ALL=C grep -z -v -E '\.vi$' < "$RUNNER_TEMP/rows-all" > "$RUNNER_TEMP/rows-no-vi" \
+            || { w=$?; test "$w" = 1 || { echo "grep ended with status $w on the rows of $sha" >&2; exit 1; }; }
+          LC_ALL=C grep -z -v -E '^[0-9a-f]{40} labview/' < "$RUNNER_TEMP/rows-no-vi" > "$RUNNER_TEMP/rows" \
+            || { w=$?; test "$w" = 1 || { echo "grep ended with status $w on the rows of $sha" >&2; exit 1; }; }
+          test -s "$RUNNER_TEMP/rows" || { echo "the commit $sha holds no file of the package after its rule" >&2; exit 1; }
+          LC_ALL=C sort -z -o "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows"
           for kind in tar zip; do
             folder="$(ls -A "$RUNNER_TEMP/unpacked/$kind")"
             test "$(ls -A "$RUNNER_TEMP/unpacked/$kind" | wc -l)" = 1
-            (cd "$RUNNER_TEMP/unpacked/$kind/$folder" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$RUNNER_TEMP/files-$kind"
+            (cd "$RUNNER_TEMP/unpacked/$kind/$folder" && find . -type f -print0 | sed -z 's|^\./||' | LC_ALL=C sort -z) > "$RUNNER_TEMP/files-$kind"
             test -s "$RUNNER_TEMP/files-$kind"
             : > "$RUNNER_TEMP/rows-$kind"
-            while IFS= read -r path; do
-              printf '%s %s\n' "$(git hash-object --no-filters "$RUNNER_TEMP/unpacked/$kind/$folder/$path")" "$path" >> "$RUNNER_TEMP/rows-$kind"
+            while IFS= read -r -d '' path; do
+              printf '%s %s\0' "$(git hash-object --no-filters "$RUNNER_TEMP/unpacked/$kind/$folder/$path")" "$path" >> "$RUNNER_TEMP/rows-$kind"
             done < "$RUNNER_TEMP/files-$kind"
-            LC_ALL=C sort -o "$RUNNER_TEMP/rows-$kind" "$RUNNER_TEMP/rows-$kind"
-            diff "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows-$kind" \
-              || { echo "the $kind archive differs from the commit $sha: the lines above name the paths" >&2; exit 1; }
+            LC_ALL=C sort -z -o "$RUNNER_TEMP/rows-$kind" "$RUNNER_TEMP/rows-$kind"
+            # the same number of files as the commit, then cmp of the two lists sorted by the same call (LC_ALL=C sort -z)
+            test "$(tr -cd '\0' < "$RUNNER_TEMP/rows-$kind" | wc -c)" = "$(tr -cd '\0' < "$RUNNER_TEMP/rows" | wc -c)" \
+              || { echo "the $kind archive holds another number of files than the commit $sha: a file of the commit is missing in it, or it holds a file that is not a path of the commit" >&2; exit 1; }
+            if ! cmp "$RUNNER_TEMP/rows" "$RUNNER_TEMP/rows-$kind"; then
+              echo "the $kind archive differs from the commit $sha (cmp prints the first differing byte); the records of the archive follow, one record a line (a path that holds a new line shows as two):" >&2
+              tr '\0' '\n' < "$RUNNER_TEMP/rows-$kind" >&2
+              exit 1
+            fi
           done
           echo "verified: release $TAG at $sha, immutable, three assets, every file equal to its blob"
+          exit 0
