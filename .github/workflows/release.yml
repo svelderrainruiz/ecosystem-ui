@@ -1,0 +1,175 @@
+# UI-REQ-007 (the release rule): a release of this repository carries the TypeScript package of its released commit
+# (the tree of the commit without labview/ and without every .vi file) as a tar and a zip archive and SHA256SUMS.
+# No job of this workflow creates, signs or pushes a tag: the tag is signed with an SSH key and pushed by the
+# operator before the publication (a draft release makes no tag; GitHub makes a tag at the publication only when no
+# tag of that name exists).
+# Dispatched with action = candidate (build and check the package of a commit; read-only) or draft (create the draft
+# release of the tag named by the dispatch, at the commit it names, with the package and the notes file it names).
+# Every job checks out the head of the default branch (it carries these workflows and the release commands
+# src/release-cli.ts) with the full history of every branch and tag; the released commit and the tag are read
+# from that history. The commands read the repository that holds them.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "candidate: build and check the package of a commit; draft: create the draft release at a commit"
+        type: choice
+        options: [candidate, draft]
+        required: true
+      commit:
+        description: "The released commit (a full 40-character SHA, on a branch or a tag of the repository). Empty: the head of the default branch."
+        type: string
+        required: false
+        default: ""
+      tag:
+        description: The release tag (vX.Y.Z), for draft
+        type: string
+        required: false
+        default: ""
+      notes:
+        description: "For draft: the path of the release notes file, read at the released commit"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.action || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: build and check the package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The commit this run releases (an empty input means the head of the default branch)
+        id: sha
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          sha="${COMMIT:-$(git rev-parse HEAD)}"
+          git cat-file -e "$sha^{commit}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: The gates of the released commit (type-check and tests in a worktree of that commit)
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$RUNNER_TEMP/released" "$SHA"
+          cd "$RUNNER_TEMP/released"
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Build the package
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: npm run release-pack -- "$SHA" "$RUNNER_TEMP/pack"
+      - name: Check each unpacked archive against the blobs of the commit and SHA256SUMS against the files
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unpacked/tar" "$RUNNER_TEMP/unpacked/zip"
+          tar -xf "$RUNNER_TEMP"/pack/*.tar -C "$RUNNER_TEMP/unpacked/tar"
+          unzip -q "$RUNNER_TEMP"/pack/*.zip -d "$RUNNER_TEMP/unpacked/zip"
+          folder="$(tar -tf "$RUNNER_TEMP"/pack/*.tar | head -n 1 | cut -d/ -f1)"
+          npm run release-check -- "$SHA" "$RUNNER_TEMP/unpacked/tar/$folder"
+          npm run release-check -- "$SHA" "$RUNNER_TEMP/unpacked/zip/$folder"
+          (cd "$RUNNER_TEMP/pack" && sha256sum --check --strict SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: create the draft release
+    if: inputs.action == 'draft'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release and upload its three files
+    steps:
+      - name: The released commit, as the package job named it (a 40-character SHA)
+        env:
+          COMMIT: ${{ needs.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          grep -Eqx '[0-9a-f]{40}' <<<"$COMMIT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.package.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: ${{ runner.temp }}/pack
+      - name: The checkout is the released commit
+        env:
+          COMMIT: ${{ needs.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test -n "$COMMIT"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+      - name: Create the draft release of the tag at the commit (a draft release makes no tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.package.outputs.sha }}
+          NOTES: ${{ inputs.notes }}
+          PACK: ${{ runner.temp }}/pack
+        run: |
+          set -euo pipefail
+          test -n "$TAG"
+          test -n "$NOTES"
+          test -f "$NOTES"
+          gh release create "$TAG" --draft --title "$TAG" --target "$COMMIT" --notes-file "$NOTES" \
+            "$PACK"/*.tar "$PACK"/*.zip "$PACK/SHA256SUMS"
+      # The release is read back in the list, which shows drafts to this token; releases/tags/{tag} does not
+      # return drafts. When the tag exists, the publication uses the tag's commit (GitHub then shows the default
+      # branch as the draft's target), so the tag is checked instead of the draft's target.
+      - name: "Read back: one draft release with three assets, at this run's commit or at its tag"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ needs.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          release="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | {tag_name, draft, target_commitish, assets: [.assets[].name]} | tojson' \
+            | jq -c --arg tag "$TAG" 'select(.tag_name == $tag)')"
+          test "$(grep -c . <<<"$release")" = 1
+          test "$(jq -r .draft <<<"$release")" = true
+          test "$(jq '.assets | length' <<<"$release")" = 3
+          tagged="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha 2> /dev/null || true)"
+          if [ -n "$tagged" ]; then
+            test "$tagged" = "$COMMIT"
+            echo "draft $TAG at $COMMIT (its tag), three assets"
+          else
+            test "$(jq -r .target_commitish <<<"$release")" = "$COMMIT"
+            echo "draft $TAG at $COMMIT (no tag yet), three assets"
+          fi
+
