@@ -8,6 +8,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test \"test/*.test.ts\"",
     "page": "node src/page-cli.ts",
+    "release-pack": "node src/release-cli.ts pack",
+    "release-check": "node src/release-cli.ts check",
     "types-report": "node src/types-report.ts"
   },
   "devDependencies": {
