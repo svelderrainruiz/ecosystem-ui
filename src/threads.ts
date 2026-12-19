@@ -62,7 +62,8 @@ interface FactJob {
 /**
  * The reading from the body of a frame, its fact rows parsed on CPU threads (UI-REQ-009). The other rows (health, change, plain) are read in the
  * calling thread; each fact row is handed to one worker at a time and the record comes back to its place, so the lines stand in the row order of
- * the frame, whatever the count of threads. A worker that fails rejects the promise; every worker is ended in either case.
+ * the frame, whatever the count of threads. A worker that fails rejects the promise; every worker is ended in either case (a worker keeps nothing
+ * between two facts and holds no handle on another worker, so an ended worker leaves nothing behind but the fact row it held).
  */
 export async function parseReadingThreaded(body: FrameBody, now: TimeStamp, options: ThreadOptions = {}): Promise<Reading> {
   const logical = logicalRows(body);

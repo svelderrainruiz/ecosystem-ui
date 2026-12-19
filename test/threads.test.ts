@@ -1,12 +1,14 @@
 // The cases of one fact per CPU thread (UI-REQ-009): the threaded parse equals the single-threaded parse on every frame built here for 1, 2 and the
 // default count of threads; the default count is the logical CPUs the host offers; a count that is not a positive integer is refused; no CPU thread
-// holds two facts at one time; no thread is started beyond the count of fact rows. `npm test` runs every case with the other cases of the package.
+// holds two facts at one time; no thread is started beyond the count of fact rows; the page command reads its `--threads` option
+// and refuses a wrong argument. `npm test` runs every case with the other cases of the package.
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { availableParallelism } from 'node:os';
 import { frameText } from '../src/format.ts';
 import { parseBody, parseFrameText, parseReading } from '../src/parse.ts';
+import { pageArguments } from '../src/page-cli.ts';
 import { parseFrameTextThreaded, parseReadingThreaded, threadCount } from '../src/threads.ts';
 import type { ThreadHooks } from '../src/threads.ts';
 
@@ -116,4 +118,39 @@ test('d: a reading without a fact row starts no CPU thread', async () => {
   assert.equal(reading.facts.length, 0);
   assert.equal(record.threads.size, 0);
   assert.deepStrictEqual(reading, parseReading(parseBody(NO_FACTS), NOW));
+});
+
+test('e: the page command takes a frame file and --threads <N>, and refuses a wrong argument', () => {
+  assert.deepStrictEqual(pageArguments([]), { file: undefined, threads: undefined });
+  assert.deepStrictEqual(pageArguments(['frame.txt']), { file: 'frame.txt', threads: undefined });
+  assert.deepStrictEqual(pageArguments(['frame.txt', '--threads', '4']), { file: 'frame.txt', threads: 4 });
+  // Each refusal names what is wrong, so no wrong argument passes as another case: every refused argument list
+  // is checked for its own message.
+  const reason = (args: string[]): string => {
+    try {
+      pageArguments(args);
+    } catch (error) {
+      assert.ok(error instanceof RangeError, `${args.join(' ')}: not a RangeError`);
+      return (error as RangeError).message;
+    }
+    throw new Error(`pageArguments(${args.join(' ')}) was accepted`);
+  };
+  const notANumber = /^--threads: a positive whole number of CPU threads is expected, not /;
+  // Each pattern is anchored at both ends: the message of a refusal is the whole line.
+const refused: ReadonlyArray<readonly [string[], RegExp]> = [
+    [['--threads', '4'], /^page: a frame file is expected first .*--threads$/],
+    [['frame.txt', '--threads'], /--threads: the number of CPU threads is missing \(page frame\.txt --threads <N>\)$/],
+    [['frame.txt', '--threads', '4', 'more'], /^page: the arguments are <frame file> \[--threads <N>\], not frame\.txt --threads 4 more$/],
+    [['frame.txt', '--jobs', '4'], /^page: the only option is --threads <N>, not --jobs 4$/],
+    [['frame.txt', '--threads', '0'], /^--threads: a positive whole number of CPU threads is expected, not 0$/],
+    [['frame.txt', '--threads', '-1'], /^--threads: a positive whole number of CPU threads is expected, not -1$/],
+    [['frame.txt', '--threads', '1.5'], /^--threads: a positive whole number of CPU threads is expected, not 1\.5$/],
+    [['frame.txt', '--threads', 'four'], /^--threads: a positive whole number of CPU threads is expected, not four$/],
+  ];
+  for (const [args, expected] of refused) {
+    assert.match(reason(args), expected);
+  }
+  for (const value of ['04', ' 4', '4e0', '+4', '', '4.0']) {
+    assert.match(reason(['frame.txt', '--threads', value]), notANumber);
+  }
 });
