@@ -232,13 +232,15 @@ function staleLimit(why: string): number {
   return m === null ? FRAME_FORMAT.freshSeconds : Number(m[1]);
 }
 
-/**
- * The reading from the body of a frame. `now` (a time stamp) dates the reading: the frame carries the time of day only, so the date of `now` is the
- * reading's date (a reading later than `now` belongs to the day before); the age is the seconds from the reading to `now`.
- */
-export function parseReading(body: FrameBody, now: TimeStamp): Reading {
-  const rows = body.block.split('\n').filter((r) => r.trim().length > 0);
-  const logical = joinWrapped(rows);
+/** The dating of a reading: the stale flag, the time stamp of the reading and its age (the computations before its rows). */
+export interface Dating {
+  stale: boolean;
+  taken: TimeStamp;
+  age: Age;
+}
+
+/** The dating of a reading from the body of a frame and `now` (the same computations for every way of parsing the rows). */
+export function datingOf(body: FrameBody, now: TimeStamp): Dating {
   const stale = isStaleBody(body);
   const bannerAge = stale ? staleAge(body.why) : -1;
   const limitSeconds = bannerAge >= 0 ? staleLimit(body.why) : FRAME_FORMAT.freshSeconds;
@@ -247,7 +249,11 @@ export function parseReading(body: FrameBody, now: TimeStamp): Reading {
     ? { seconds: bannerAge, limitSeconds, state: 'A' }
     : { seconds: ageSeconds, limitSeconds: FRAME_FORMAT.freshSeconds, state: ageSeconds > FRAME_FORMAT.freshSeconds ? 'A' : 'G' };
   const taken = stampOf(readingDate(now, body.readingTaken), body.readingTaken);
-  const lines: Line[] = logical.map((row) => parseLine(row, taken, age));
+  return { stale, taken, age };
+}
+
+/** The reading from the lines of its block (the rows joined, in the order of the frame): the health row, the facts, the count of malformed rows and the banner. */
+export function readingOf(body: FrameBody, logical: string[], lines: Line[], dating: Dating): Reading {
   const health = parseHealth(logical.find((r) => r.startsWith('facts read ')) ?? '');
   const facts: Fact[] = [];
   let malformed = 0;
@@ -258,8 +264,30 @@ export function parseReading(body: FrameBody, now: TimeStamp): Reading {
       malformed++;
     }
   }
-  const banner: Banner = { state: body.state, why: body.why, taken, lamp: LAMP_OF[body.state] };
-  return { banner, health, lines, facts, malformedLines: malformed, age, stale };
+  const banner: Banner = { state: body.state, why: body.why, taken: dating.taken, lamp: LAMP_OF[body.state] };
+  return { banner, health, lines, facts, malformedLines: malformed, age: dating.age, stale: dating.stale };
+}
+
+/** The rows of the block as the parser reads them: split on new lines, without the blank rows, continuation rows joined to their row. */
+export function logicalRows(body: FrameBody): string[] {
+  return joinWrapped(body.block.split('\n').filter((r) => r.trim().length > 0));
+}
+
+/** A fact row (the rows `parseLine` reads as facts): the fact form with a name and a value. */
+export function isFactRow(row: string): boolean {
+  const parts = splitFact(row);
+  return parts !== null && parts.name.length > 0 && parts.value.length > 0;
+}
+
+/**
+ * The reading from the body of a frame. `now` (a time stamp) dates the reading: the frame carries the time of day only, so the date of `now` is the
+ * reading's date (a reading later than `now` belongs to the day before); the age is the seconds from the reading to `now`.
+ */
+export function parseReading(body: FrameBody, now: TimeStamp): Reading {
+  const logical = logicalRows(body);
+  const dating = datingOf(body, now);
+  const lines: Line[] = logical.map((row) => parseLine(row, dating.taken, dating.age));
+  return readingOf(body, logical, lines, dating);
 }
 
 /** A frame as read, parsed in one call: the text of the frame (as the gateway sends it) to a Reading. */
