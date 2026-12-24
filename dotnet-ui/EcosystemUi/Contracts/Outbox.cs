@@ -2,6 +2,8 @@ using System.Text.Json;
 
 namespace EcosystemUi.Contracts;
 
+/** The outbox of the operator's own profile: the name of a file is a unique label (the UTC stamp and a random suffix), not a secret and not a trust boundary; the file holds a message or a decision and no credential. */
+
 /** A message to the lead, or a decision of the operator as approver, written as one JSON line in the local outbox. */
 public static class Outbox
 {

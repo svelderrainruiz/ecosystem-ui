@@ -7,9 +7,12 @@
 //   npm run types-json            writes the array (types/types.json)
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadTypes, type Shape } from './types-report.ts';
 
-const shapes = loadTypes(path.resolve('types/index.ts'));
+// The paths are anchored to this file, so the command writes the same files from any current folder.
+const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const shapes = loadTypes(path.join(root, 'types', 'index.ts'));
 const canon = (shape: Shape): string => JSON.stringify(shape);
 const named = new Map([...shapes].map(([name, shape]) => [canon(shape), name] as const));
 const nameOf = (shape: Shape, self: string): string | null => {
@@ -57,5 +60,5 @@ const documents: TypeDef[] = [...shapes].map(([name, shape]) => ({
 const lines = process.argv.includes('--lines');
 const target = lines ? 'types/types.jsonl' : 'types/types.json';
 const text = lines ? `${documents.map((document) => JSON.stringify(document)).join('\n')}\n` : `${JSON.stringify(documents, null, 2)}\n`;
-writeFileSync(path.resolve(target), text, 'utf8');
+writeFileSync(path.join(root, target), text, 'utf8');
 console.error(`${documents.length} type definitions written to ${target}`);
