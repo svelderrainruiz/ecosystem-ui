@@ -30,12 +30,14 @@ public static class Ledgers
         return Directory.Exists(beside) ? beside : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ecosystem-work", "ecosystem-ops");
     }
 
-    /** Reads `requirements/queue.jsonl`: one line per change, the last line of a number is its state; a corrupt line ends the reading with the lines read so far. */
+    /** Reads `requirements/queue.jsonl`: one line per change, the last line of a number is its state; a corrupt line is counted and skipped, and every valid line is read. */
     public static LedgerReading ReadQueue(string path)
     {
         if (!File.Exists(path)) return new LedgerReading(LedgerState.Missing, [], "queue file missing", 0, DateTimeOffset.Now);
         var rows = new SortedDictionary<int, Requirement>();
         var number = 0;
+        var corrupt = 0;
+        var firstCorrupt = 0;
         string[] lines;
         try { lines = File.ReadAllLines(path); }
         catch (Exception error) { return new LedgerReading(LedgerState.Missing, [], error.Message, 0, DateTimeOffset.Now); }
@@ -48,18 +50,21 @@ public static class Ledgers
                 using var document = JsonDocument.Parse(line);
                 var element = document.RootElement;
                 var state = Text(element, "state");
-                if (element.TryGetProperty("n", out var n) && n.TryGetInt32(out var value) && States.Contains(state))
+                if (!element.TryGetProperty("n", out var n) || !n.TryGetInt32(out var value) || !States.Contains(state))
                 {
-                    rows[value] = new Requirement(value, Text(element, "text"), state, Optional(element, "worker"), Optional(element, "model"),
-                        element.TryGetProperty("run", out var run) && run.ValueKind == JsonValueKind.Number ? run.GetInt64() : null,
-                        Optional(element, "note"), Time(element, "time"));
+                    corrupt++;
+                    firstCorrupt = firstCorrupt == 0 ? number : firstCorrupt;
+                    continue;
                 }
-                else return new LedgerReading(LedgerState.Corrupt, rows.Values.ToList(), $"corrupt line {number}", number, DateTimeOffset.Now);
+                rows[value] = new Requirement(value, Text(element, "text"), state, Optional(element, "worker"), Optional(element, "model"),
+                    element.TryGetProperty("run", out var run) && run.ValueKind == JsonValueKind.Number ? run.GetInt64() : null,
+                    Optional(element, "note"), Time(element, "time"));
             }
-            catch (JsonException) { return new LedgerReading(LedgerState.Corrupt, rows.Values.ToList(), $"corrupt line {number}", number, DateTimeOffset.Now); }
-            catch (FormatException) { return new LedgerReading(LedgerState.Corrupt, rows.Values.ToList(), $"corrupt line {number}", number, DateTimeOffset.Now); }
+            catch (JsonException) { corrupt++; firstCorrupt = firstCorrupt == 0 ? number : firstCorrupt; }
+            catch (FormatException) { corrupt++; firstCorrupt = firstCorrupt == 0 ? number : firstCorrupt; }
         }
-        return new LedgerReading(LedgerState.Read, rows.Values.ToList(), null, 0, DateTimeOffset.Now);
+        if (corrupt == 0) return new LedgerReading(LedgerState.Read, rows.Values.ToList(), null, 0, DateTimeOffset.Now);
+        return new LedgerReading(LedgerState.Corrupt, rows.Values.ToList(), $"{corrupt} corrupt line{(corrupt == 1 ? "" : "s")}, the first at line {firstCorrupt}", firstCorrupt, DateTimeOffset.Now);
     }
 
     /** Reads `requirements/decisions.jsonl` (at, decision, grant, id); an absent file is an empty day, not an error. */

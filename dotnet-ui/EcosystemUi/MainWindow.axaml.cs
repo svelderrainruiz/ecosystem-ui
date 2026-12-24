@@ -180,7 +180,7 @@ public partial class MainWindow : Window
         try
         {
             var reading = Ledgers.ReadQueue(Path.Combine(_opsHome, "requirements", "queue.jsonl"));
-            _ledger = reading.State == LedgerState.Read ? reading : reading with { Rows = _ledger.Rows };
+            _ledger = reading.State == LedgerState.Missing ? reading with { Rows = _ledger.Rows } : reading;
             _decisions = Ledgers.ReadDecisions(Path.Combine(_opsHome, "requirements", "decisions.jsonl"));
             RenderQueue();
             RenderDecisions();
@@ -461,10 +461,13 @@ public partial class MainWindow : Window
         var working = _ledger.Count("working");
         var done = _ledger.Count("done");
         var failed = _ledger.Count("failed");
-        QueueHead.Text = _ledger.State == LedgerState.Read
-            ? $"Requirements · {pending} pending · {working} working · {done} done · {failed} failed"
-            : $"Requirements · NOT READ: {_ledger.Error} · {(_ledger.Rows.Count > 0 ? $"{_ledger.Rows.Count} rows of the last good reading {_ledger.ReadAt:HH:mm:ss}" : "no good reading yet")}";
-        QueueFoot.Text = _ledger.State == LedgerState.Read ? $"read {_ledger.ReadAt:HH:mm:ss} · {_opsHome}" : $"NOT READ: {_ledger.Error} · read again at the next refresh";
+        QueueHead.Text = _ledger.State switch
+        {
+            LedgerState.Read => $"Requirements · {pending} pending · {working} working · {done} done · {failed} failed",
+            LedgerState.Corrupt => $"Requirements · {pending} pending · {working} working · {done} done · {failed} failed · {_ledger.Error}",
+            _ => $"Requirements · NOT READ: {_ledger.Error} · {(_ledger.Rows.Count > 0 ? $"{_ledger.Rows.Count} rows of the last good reading {_ledger.ReadAt:HH:mm:ss}" : "no good reading yet")}",
+        };
+        QueueFoot.Text = _ledger.State == LedgerState.Missing ? $"NOT READ: {_ledger.Error} · read again at the next refresh" : $"read {_ledger.ReadAt:HH:mm:ss} · {_opsHome}";
         Chips.Children.Clear();
         foreach (var chip in new[] { "all" }.Concat(Ledgers.States))
         {

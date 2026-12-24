@@ -16,7 +16,7 @@ public static class Actions
     {
         var script = Path.Combine(opsHome, "tools", "shutdown_lenovos.ps1");
         if (!File.Exists(script)) return [new Receipt(ReceiptState.Failed, DateTimeOffset.Now, $"shutdown script missing: {script}")];
-        var output = await RunAsync("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -Confirmed", opsHome, cancellation);
+        var output = await RunAsync("powershell.exe", $"-NoProfile -ExecutionPolicy RemoteSigned -File \"{script}\" -Confirmed", opsHome, cancellation);
         var receipts = new List<Receipt>();
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -45,7 +45,7 @@ public static class Actions
         var config = Path.Combine(CoordinatorControl.OpsFolder, "coordinators-paid.json");
         var script = Path.Combine(opsHome, "tools", "start-coordinator.ps1");
         if (!File.Exists(script)) return new Receipt(ReceiptState.Failed, DateTimeOffset.Now, $"launcher missing: {script}");
-        var output = await RunAsync("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -Which paid -Config \"{config}\" -Fresh", opsHome, cancellation, 120);
+        var output = await RunAsync("powershell.exe", $"-NoProfile -ExecutionPolicy RemoteSigned -File \"{script}\" -Which paid -Config \"{config}\" -Fresh", opsHome, cancellation, 120);
         for (var i = 0; i < 10; i++)
         {
             await Task.Delay(TimeSpan.FromSeconds(3), cancellation);

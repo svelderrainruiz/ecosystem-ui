@@ -14,10 +14,16 @@ public static class Machines
 
     private static readonly MachineRecord[] Defaults =
     [
-        new(ThisMachine, "coordinator host: the lead and its local model", "machine", "", "", [], "http://127.0.0.1:11434"),
-        new("Lenovo P16", "judge and Linux workers", "workstation", "10.211.0.1", "workstation", ["dx-laptop"], "http://127.0.0.1:11438"),
-        new("older Lenovo", "Windows runner host", "", "192.168.2.10", "", ["older-lenovo"], "http://127.0.0.1:11438"),
+        new(ThisMachine, "coordinator host: the lead and its local model", "machine", "", "", [], Loopback(DefaultModelPort)),
+        new("Lenovo P16", "judge and Linux workers", "workstation", "10.211.0.1", "workstation", ["dx-laptop"], Loopback(LaneModelPort)),
+        new("older Lenovo", "Windows runner host", "", "192.168.2.10", "", ["older-lenovo"], Loopback(LaneModelPort)),
     ];
+
+    /** The port of the model server of this machine and the port the lane's runbook gives every other machine (`runbooks/judge-host.md`); each server listens on the loopback of its machine. */
+    public const int DefaultModelPort = 11434;
+    public const int LaneModelPort = 11438;
+
+    private static string Loopback(int port) => $"http://{System.Net.IPAddress.Loopback}:{port}";
 
     /** The record; written with the lane's three machines when the file is absent, so that the first run shows every machine. */
     public static IReadOnlyList<MachineRecord> Load()

@@ -165,12 +165,12 @@ public static partial class MachineStates
         if (isHere) return new Cell("none", 'N', ["this machine hosts no worker"]);
         var developer = reading is null ? null : reading.Facts.FirstOrDefault(f => f.Group == "developer" && f.Name.StartsWith("what a developer can do now"))?.Text;
         if (developer is null) return NotRead;
+        var states = LabelStates(developer);
         var stopped = 0; var running = 0;
         foreach (var label in record.RunnerLabels)
         {
-            var form = Regex.Match(developer, Regex.Escape(label) + @" (offline|online) busy=(true|false)", RegexOptions.CultureInvariant);
-            if (!form.Success) continue;
-            if (form.Groups[1].Value == "offline") stopped++;
+            if (!states.TryGetValue(label, out var state)) continue;
+            if (!state.Online) stopped++;
             else running++;
         }
         return new Cell($"{running} running · {stopped} stopped", running > 0 ? 'G' : 'N', [developer, $"the workers of this machine are its runner containers: {string.Join(", ", record.RunnerLabels)}"]);
@@ -182,17 +182,28 @@ public static partial class MachineStates
         var developer = reading is null ? null : reading.Facts.FirstOrDefault(f => f.Group == "developer" && f.Name.StartsWith("what a developer can do now"))?.Text;
         if (developer is null) return NotRead;
         var waiting = WaitingForm().Match(developer) is { Success: true } w ? w.Groups[1].Value : "0";
-        var states = new List<string>();
+        var states = LabelStates(developer);
+        var words = new List<string>();
         var verdict = 'G';
         foreach (var label in record.RunnerLabels)
         {
-            var form = Regex.Match(developer, Regex.Escape(label) + @" (offline|online) busy=(true|false)", RegexOptions.CultureInvariant);
-            if (!form.Success) { states.Add($"{label} NOT READ"); verdict = 'N'; continue; }
-            var online = form.Groups[1].Value == "online";
-            if (!online) verdict = 'R';
-            states.Add(online ? $"{label} online · {(form.Groups[2].Value == "true" ? "busy" : "idle")}" : $"{label} offline");
+            if (!states.TryGetValue(label, out var state)) { words.Add($"{label} NOT READ"); verdict = 'N'; continue; }
+            if (!state.Online) verdict = 'R';
+            words.Add(state.Online ? $"{label} online · {(state.Busy ? "busy" : "idle")}" : $"{label} offline");
         }
-        return new Cell($"{string.Join(" · ", states)} · {waiting} runs waiting", verdict, [developer]);
+        return new Cell($"{string.Join(" · ", words)} · {waiting} runs waiting", verdict, [developer]);
+    }
+
+    /** The state of every runner label of the developer fact (`<label> offline|online busy=<true|false>`), by label. */
+    [GeneratedRegex(@"(?<!\S)(\S+) (offline|online) busy=(true|false)", RegexOptions.CultureInvariant)]
+    private static partial Regex LabelForm();
+
+    private static Dictionary<string, (bool Online, bool Busy)> LabelStates(string developer)
+    {
+        var states = new Dictionary<string, (bool Online, bool Busy)>(StringComparer.Ordinal);
+        foreach (Match match in LabelForm().Matches(developer))
+            states[match.Groups[1].Value] = (match.Groups[2].Value == "online", match.Groups[3].Value == "true");
+        return states;
     }
 
     private static string Word(char verdict) => verdict switch { 'G' => "OK", 'A' => "WARN", 'R' => "DOWN", _ => "" };
