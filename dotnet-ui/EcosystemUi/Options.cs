@@ -41,11 +41,14 @@ public sealed class Options
         throw new FileNotFoundException("types/types.json: pass --types <file>");
     }
 
-    /** The version shown on the indicator: the given SemVer 2.0, else the file VERSION written by the stamp in the repository root, else the version of package.json, else 0.0.0-dev. */
+    /** The root of the repository: the parent folder of the folder `types` that holds the types file (two levels up from `types/types.json`, no relative step). */
+    public string Root() => Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(ResolveTypes()))!)!;
+
+    /** The version shown on the indicator: the given SemVer 2.0, else the file VERSION of a stamped copy at the root, else the version of package.json at the root, else 0.0.0-dev. */
     public string ResolveVersion()
     {
         if (Version.Length > 0) return Version;
-        var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ResolveTypes())!, ".."));
+        var root = Root();
         var stamped = Path.Combine(root, "VERSION");
         if (File.Exists(stamped)) return File.ReadAllText(stamped).Trim();
         var package = Path.Combine(root, "package.json");

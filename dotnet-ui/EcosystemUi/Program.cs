@@ -39,6 +39,7 @@ class Program
                     form = "Reading",
                     leaves = leaves.Count,
                     kinds = leaves.GroupBy(l => l.Kind).ToDictionary(g => g.Key, g => g.Count()),
+                    root = options.Root(),
                     version,
                     semver = valid
                 }, TypeModel.Json));
