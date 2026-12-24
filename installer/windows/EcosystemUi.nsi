@@ -53,9 +53,9 @@ Section "Install"
   FileWrite $0 "${VERSION}$\r$\n"
   FileClose $0
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateShortcut "${MENULNK}" "$INSTDIR\app\EcosystemUi.exe" "" "" 0 SW_SHOWDEFAULT "" "${PRODUCT} ${VERSION}"
+  CreateShortcut "${MENULNK}" "$INSTDIR\app\EcosystemUi.exe" "" "" 0 SW_SHOWNORMAL "" "${PRODUCT} ${VERSION}"
   ; The launch at sign-in: the Startup folder of the user (per user, no scheduled task).
-  CreateShortcut "${STARTLNK}" "$INSTDIR\app\EcosystemUi.exe" "" "" 0 SW_SHOWDEFAULT "" "${PRODUCT} ${VERSION}"
+  CreateShortcut "${STARTLNK}" "$INSTDIR\app\EcosystemUi.exe" "" "" 0 SW_SHOWNORMAL "" "${PRODUCT} ${VERSION}"
   WriteRegStr HKCU "${KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
