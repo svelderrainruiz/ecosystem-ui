@@ -94,17 +94,22 @@ jobs:
             & "C:\Program Files (x86)\National Instruments\Shared\LabVIEW CLI\LabVIEWCLI.exe" -OperationName ExecuteBuildSpec -ProjectPath "labview/Ecosystem UI.lvproj" -BuildSpecName "Ecosystem UI Package" -LogToConsole TRUE
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else { Write-Host "no build specification Ecosystem UI Package in the project: the package is not built" }
-      - name: Collect the outputs
+      - name: Collect the outputs (the destinations the project names)
+        # A failed package build stops the job before this step: the release of a tag holds the packed library
+        # and its package together, never the library alone.
         run: |
           New-Item -ItemType Directory -Force out/ppl-build | Out-Null
           # LabVIEW resolves the relative destination of a build specification against the path of the project file itself
           # (../builds/x beside labview/Ecosystem UI.lvproj lands in labview/builds/x; measured 24 December 2026).
-          $dest = (Select-String -Path "labview/Ecosystem UI.lvproj" -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>').Matches[0].Groups[1].Value
-          $ppl = [IO.Path]::GetFullPath((Join-Path (Resolve-Path "labview/Ecosystem UI.lvproj").Path $dest))
-          Write-Host "destination of the build specification: $dest -> $ppl"
-          Copy-Item $ppl out/ppl-build/ -ErrorAction Stop
+          # Every build specification of the project names its destination; a missing output fails the step.
+          $project = (Resolve-Path "labview/Ecosystem UI.lvproj").Path
+          $destinations = (Select-String -Path $project -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>' -AllMatches).Matches | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+          foreach ($dest in $destinations) {
+            $file = [IO.Path]::GetFullPath((Join-Path $project $dest))
+            Write-Host "destination of a build specification: $dest -> $file"
+            Copy-Item $file out/ppl-build/ -ErrorAction Stop
+          }
           Copy-Item "out/ppl-stamped/VERSION" out/ppl-build/ -ErrorAction Stop
-          Get-ChildItem "labview" -Recurse -Filter *.nipkg | Copy-Item -Destination out/ppl-build/ -ErrorAction SilentlyContinue
           Get-ChildItem out/ppl-build | Select-Object Name, Length | Format-Table | Out-String | Write-Host
       - uses: actions/upload-artifact@v4
         with:
