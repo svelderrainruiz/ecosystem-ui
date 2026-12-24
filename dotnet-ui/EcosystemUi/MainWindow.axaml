@@ -6,95 +6,113 @@
         Width="1440" Height="900" MinWidth="1100" MinHeight="700"
         WindowStartupLocation="CenterScreen" WindowState="Maximized"
         Background="{DynamicResource PageBrush}">
-  <!-- Three bands: the header, the reading (cards in columns by the width of the monitor) and the operator panel, the status bar. -->
-  <Grid RowDefinitions="48,*,32">
-    <Border Grid.Row="0" Background="{DynamicResource CardBrush}"
-            BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1" Padding="20,0">
+  <!-- The control room of plans/control-room-design.md: one top bar, Zone State (the machines and the sessions), Zone Queue and Zone Decisions, Zone Control, the Details drawer, the status bar. -->
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1" Padding="14,0" MinHeight="32">
       <Grid ColumnDefinitions="*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-          <TextBlock Text="Ecosystem" Classes="h1" />
-          <TextBlock x:Name="VersionText" Classes="mono" VerticalAlignment="Center" />
-          <TextBlock x:Name="MachineText" Classes="muted" VerticalAlignment="Center" />
-        </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <local:Lamp x:Name="HeadLamp" Size="8" VerticalAlignment="Center" />
-          <TextBlock x:Name="HeadReading" Classes="mono" VerticalAlignment="Center" />
-        </StackPanel>
+        <TextBlock x:Name="TopBarText" Classes="mono" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="TopBarRight" Grid.Column="1" Classes="muted" VerticalAlignment="Center" Margin="12,0,0,0" />
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="*,376">
-      <ScrollViewer Padding="20,12,12,12" HorizontalScrollBarVisibility="Disabled">
-        <Grid RowDefinitions="Auto,Auto" HorizontalAlignment="Stretch">
-          <Border Grid.Row="0" Classes="card" Padding="16,10,16,10">
-            <Grid ColumnDefinitions="Auto,14,*,Auto">
-              <local:Lamp x:Name="BannerLamp" Size="20" Ring="True" VerticalAlignment="Center" />
-              <StackPanel Grid.Column="2" Spacing="2">
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                  <TextBlock x:Name="BannerState" Classes="h1" VerticalAlignment="Center" />
-                  <TextBlock x:Name="BannerWhy" Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="900" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="14">
-                  <TextBlock x:Name="BannerHealth" Classes="mono" VerticalAlignment="Center" />
-                  <TextBlock x:Name="BannerChange" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="700" />
-                </StackPanel>
-              </StackPanel>
-              <StackPanel Grid.Column="3" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                <TextBlock x:Name="BannerTaken" Classes="mono" HorizontalAlignment="Right" />
-                <TextBlock x:Name="BannerAge" Classes="muted" HorizontalAlignment="Right" />
-              </StackPanel>
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="14,0" MinHeight="32">
+      <Grid ColumnDefinitions="16,*">
+        <local:Lamp x:Name="StatusLamp" Size="8" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="2,0,0,0" />
+        <TextBlock x:Name="StatusText" Grid.Column="1" Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </Border>
+
+    <Panel>
+    <Grid x:Name="Room" ColumnDefinitions="38*,62*" RowDefinitions="*">
+      <!-- Zone State: one row per machine, then one row per session -->
+      <Border Grid.Column="0" Classes="page" Padding="12,10,12,10">
+        <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8">
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="StateHead" Classes="h2" VerticalAlignment="Center" />
+            <TextBlock x:Name="StateAge" Grid.Column="1" Classes="mono" VerticalAlignment="Center" />
+          </Grid>
+          <Grid x:Name="MachinesGrid" Grid.Row="1" />
+          <TextBlock x:Name="SessionsHead" Grid.Row="2" Classes="h2" />
+          <StackPanel x:Name="SessionsPanel" Grid.Row="3" Spacing="8" />
+        </Grid>
+      </Border>
+
+      <Grid x:Name="Right" Grid.Column="1" ColumnDefinitions="60*,40*" RowDefinitions="*">
+        <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="8" Margin="12,10,0,10">
+          <!-- Zone Queue: the requirements ledger -->
+          <Border Grid.Row="0" Classes="page">
+            <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+              <TextBlock x:Name="QueueHead" Grid.Row="0" Classes="h2" Margin="12,10,12,0" />
+              <StackPanel x:Name="Chips" Grid.Row="1" Orientation="Horizontal" Spacing="6" Margin="12,0,12,0" />
+              <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Margin="12,4,12,4">
+                <Grid x:Name="QueueRows" VerticalAlignment="Top" />
+              </ScrollViewer>
+              <TextBlock x:Name="QueueFoot" Grid.Row="3" Classes="muted" Margin="12,0,12,10" TextTrimming="CharacterEllipsis" />
             </Grid>
           </Border>
-          <Grid x:Name="Columns" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="0,10,0,0" />
+          <!-- Zone Decisions: what the lead decided and the operator's Revert -->
+          <Border Grid.Row="1" Classes="page">
+            <Grid RowDefinitions="Auto,*" RowSpacing="6">
+              <TextBlock x:Name="DecisionsHead" Grid.Row="0" Classes="h2" Margin="12,10,12,0" />
+              <StackPanel x:Name="DecisionsPanel" Grid.Row="1" Margin="12,4,12,10" Spacing="2" />
+            </Grid>
+          </Border>
         </Grid>
-      </ScrollViewer>
 
-      <Border Grid.Column="1" Classes="page hairline" BorderThickness="1,0,0,0" Padding="20,12,20,12">
-        <ScrollViewer>
-          <StackPanel Spacing="20">
-            <StackPanel Spacing="8">
-              <TextBlock Text="Coordinators" Classes="h2" />
-              <StackPanel x:Name="CoordinatorPanel" Spacing="8" />
-              <TextBlock x:Name="ParkText" Classes="muted" TextWrapping="Wrap" />
+        <!-- Zone Control: the operator's actions, in the order of the Tab key -->
+        <Border Grid.Column="1" Classes="page" Padding="12,10,12,10">
+          <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" RowSpacing="8">
+            <TextBlock Grid.Row="0" Classes="h2" Text="Control" />
+            <StackPanel Grid.Row="1" Spacing="4">
+              <TextBlock Classes="muted" Text="Message to" />
+              <ComboBox x:Name="TargetBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Message to" />
+              <TextBox x:Name="MessageBox" KeyDown="MessageBox_KeyDown" Classes="ui" AcceptsReturn="True" MinHeight="66" TextWrapping="Wrap" Watermark="One order or one correction; Ctrl+Enter sends it" AutomationProperties.Name="Message" />
+              <Button x:Name="SendMessage" Click="SendMessage_Click" Content="Send message" Theme="{StaticResource UiButton}" Classes="primary" HorizontalAlignment="Left" AutomationProperties.Name="Send message" />
             </StackPanel>
-
-            <StackPanel Spacing="8">
-              <TextBlock Text="Order to the lead" Classes="h2" />
-              <TextBox x:Name="OrderBox" Classes="ui" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88"
-                       PlaceholderText="The lead reads the order at the start of its next turn."
-                       KeyDown="OrderBox_KeyDown" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Classes="muted" VerticalAlignment="Center" Text="Ctrl+Enter sends" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Classes="primary" Theme="{StaticResource UiButton}" Content="Send order" Click="SendOrder_Click" />
-              </Grid>
+            <StackPanel Grid.Row="2" Spacing="4">
+              <TextBlock Classes="muted" Text="Item by number (a requirement, a pull request, a decision)" />
+              <TextBox x:Name="NumberBox" Classes="ui" Watermark="number" AutomationProperties.Name="Item number" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ApproveButton" Click="Approve_Click" Content="Approve" Theme="{StaticResource UiButton}" Classes="primary" AutomationProperties.Name="Approve" />
+                <Button x:Name="RejectButton" Click="Reject_Click" Content="Reject" Theme="{StaticResource UiButton}" Classes="danger" AutomationProperties.Name="Reject" />
+              </StackPanel>
             </StackPanel>
-
-            <StackPanel Spacing="8">
-              <TextBlock Text="Approve or reject an item" Classes="h2" />
-              <TextBox x:Name="ItemBox" Classes="ui"
-                       PlaceholderText="The item: an issue, a pull request or a decision, by its number or name."
-                       KeyDown="ItemBox_KeyDown" />
-              <Grid ColumnDefinitions="*,8,*">
-                <Button Grid.Column="0" Theme="{StaticResource UiButton}" Content="Approve" Click="Approve_Click" />
-                <Button Grid.Column="2" Classes="danger" Theme="{StaticResource UiButton}" Content="Reject" Click="Reject_Click" />
-              </Grid>
+            <StackPanel Grid.Row="3" Spacing="4">
+              <Button x:Name="StartPaidButton" Click="StartPaid_Click" Content="Start paid session" Theme="{StaticResource UiButton}" HorizontalAlignment="Left" AutomationProperties.Name="Start paid session" />
+              <ContentControl x:Name="PaidReceiptHost" />
             </StackPanel>
-
-            <StackPanel Spacing="8">
-              <TextBlock Text="Sent" Classes="h2" />
-              <StackPanel x:Name="SentPanel" Spacing="4" />
+            <StackPanel Grid.Row="4" Spacing="4">
+              <Button x:Name="ShutdownButton" Click="Shutdown_Click" Content="Shutdown" Theme="{StaticResource UiButton}" Classes="danger" HorizontalAlignment="Left" AutomationProperties.Name="Shutdown" />
+              <StackPanel x:Name="ShutdownConfirm" Spacing="6" IsVisible="False">
+                <TextBlock x:Name="ShutdownQuestion" Classes="secondary" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="ConfirmShutdown" Click="ConfirmShutdown_Click" Content="Confirm" Theme="{StaticResource UiButton}" Classes="danger" AutomationProperties.Name="Confirm shutdown" />
+                  <Button x:Name="CancelShutdown" Click="CancelShutdown_Click" Content="Cancel" Theme="{StaticResource UiButton}" AutomationProperties.Name="Cancel shutdown" />
+                </StackPanel>
+              </StackPanel>
+              <StackPanel x:Name="ShutdownReceipts" Spacing="2" />
             </StackPanel>
-          </StackPanel>
-        </ScrollViewer>
-      </Border>
+            <StackPanel Grid.Row="5" Spacing="4">
+              <TextBlock Classes="muted" Text="Sent (the outbox the lead reads at its next turn)" />
+              <StackPanel x:Name="SentPanel" Spacing="2" />
+            </StackPanel>
+          </Grid>
+        </Border>
+      </Grid>
     </Grid>
 
-    <Border Grid.Row="2" Background="{DynamicResource CardBrush}"
-            BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="20,0">
-      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-        <local:Lamp x:Name="StatusLamp" Size="8" VerticalAlignment="Center" />
-        <TextBlock x:Name="StatusText" Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-      </StackPanel>
+    <!-- The Details drawer of a row: facts, no control; Esc or a press on its row closes it -->
+    <Border x:Name="Drawer" IsVisible="False" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="1" CornerRadius="6" Padding="12,10" VerticalAlignment="Stretch" HorizontalAlignment="Right" Width="420" Margin="0,10,12,10" ZIndex="10">
+      <Grid RowDefinitions="Auto,*" RowSpacing="6">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="DrawerTitle" Classes="h2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <Button x:Name="DrawerClose" Click="DrawerClose_Click" Grid.Column="1" Content="Close" Theme="{StaticResource UiButton}" AutomationProperties.Name="Close details" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="DrawerLines" Spacing="4" />
+        </ScrollViewer>
+      </Grid>
     </Border>
-  </Grid>
+  </Panel>
+  </DockPanel>
 </Window>

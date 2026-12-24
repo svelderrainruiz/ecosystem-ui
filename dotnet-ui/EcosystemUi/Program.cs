@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Avalonia;
 using EcosystemUi.Contracts;
 
@@ -61,7 +61,7 @@ class Program
             reading = document.RootElement.Clone();
         }
         var version2 = options.ResolveVersion();
-        App.Start = () => new MainWindow(catalog2, version2, reading);
+        App.Start = () => new MainWindow(catalog2, version2, reading, options.Root());
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
