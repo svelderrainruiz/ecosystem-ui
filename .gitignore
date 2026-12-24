@@ -1,3 +1,6 @@
 node_modules/
 out/
 labview/builds/
+labview/*.aliases
+labview/*.lvlps
+labview/.*/
