@@ -101,9 +101,10 @@ jobs:
           New-Item -ItemType Directory -Force out/ppl-build | Out-Null
           # LabVIEW resolves the relative destination of a build specification against the path of the project file itself
           # (../builds/x beside labview/Ecosystem UI.lvproj lands in labview/builds/x; measured 24 December 2026).
-          # Every build specification of the project names its destination; a missing output fails the step.
+          # Every build specification of the project names its destination (LabVIEW writes it XML-escaped, e.g. &amp;); a missing output fails the step.
           $project = (Resolve-Path "labview/Ecosystem UI.lvproj").Path
-          $destinations = (Select-String -Path $project -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>' -AllMatches).Matches | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
+          $destinations = (Select-String -Path $project -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>' -AllMatches).Matches | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value) } | Select-Object -Unique
+          if (-not $destinations) { throw "no destination of a build specification in $project" }
           foreach ($dest in $destinations) {
             $file = [IO.Path]::GetFullPath((Join-Path $project $dest))
             Write-Host "destination of a build specification: $dest -> $file"
