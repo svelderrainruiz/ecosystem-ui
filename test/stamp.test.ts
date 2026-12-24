@@ -26,6 +26,7 @@ test('a project without exactly one packed library specification of the name is 
   const text = project(spec(auto), '');
   assert.throws(() => stampProject(text, 'Other PPL', { major: 1, minor: 0, patch: 0, build: 0 }), /exactly one/);
   assert.throws(() => stampProject(project(spec(auto), '') + spec(auto), 'Ecosystem UI PPL', { major: 1, minor: 0, patch: 0, build: 0 }), /exactly one/);
+  assert.throws(() => stampProject(project(spec(auto + '\t\t\t\t<Item Name="nested" Type="Str">x</Item>\n'), ''), 'Ecosystem UI PPL', { major: 1, minor: 0, patch: 0, build: 0 }), /nested item/);
 });
 
 test('the VERSION file carries the full version, prerelease and build metadata included', () => {

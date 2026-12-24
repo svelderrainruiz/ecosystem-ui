@@ -16,6 +16,7 @@ export function stampProject(text: string, specName: string, version: LabVIEWVer
   const end = text.indexOf('</Item>', start);
   if (end < 0) throw new Error('the build specification has no closing Item');
   let block = text.slice(start, end);
+  if (block.includes('<Item ', open.length)) throw new Error('the build specification holds a nested item: the stamp refuses the file');
   const newline = block.includes('\r\n') ? '\r\n' : '\n';
   const set = (name: string, type: 'Int' | 'Bool', value: string): void => {
     const re = new RegExp(`<Property Name="${name}" Type="${type}">[^<]*</Property>`);
