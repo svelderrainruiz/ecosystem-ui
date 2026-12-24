@@ -45,9 +45,9 @@ UninstPage instfiles
 Section "Install"
   SetOutPath "$INSTDIR\app"
   !insertmacro StopUi
-  File "/oname=EcosystemUi.exe" "${PAYLOAD}"
+  File /oname=EcosystemUi.exe "${PAYLOAD}"
   SetOutPath "$INSTDIR\app\types"
-  File "/oname=types.json" "${TYPES}"
+  File /oname=types.json "${TYPES}"
   SetOutPath "$INSTDIR\app"
   FileOpen $0 "$INSTDIR\app\VERSION" "w"
   FileWrite $0 "${VERSION}$\r$\n"

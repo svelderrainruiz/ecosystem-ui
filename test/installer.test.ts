@@ -31,8 +31,8 @@ test('the installer script stays inside its declared footprint', () => {
   for (const file of ['app\\EcosystemUi.exe', 'app\\types\\types.json', 'app\\VERSION']) {
     assert.ok(footprint.folder.installed.some((entry) => entry.startsWith(file)), file);
   }
-  assert.match(nsi, /File "\/oname=EcosystemUi\.exe"/);
-  assert.match(nsi, /File "\/oname=types\.json"/);
+  assert.match(nsi, /File \/oname=EcosystemUi\.exe "\$\{PAYLOAD\}"/);
+  assert.match(nsi, /File \/oname=types\.json "\$\{TYPES\}"/);
 });
 
 test('the installer is built with the NSIS pin of the ecosystem-control installer', () => {
