@@ -4,3 +4,5 @@ labview/builds/
 labview/*.aliases
 labview/*.lvlps
 labview/.*/
+dotnet-ui/**/bin/
+dotnet-ui/**/obj/
