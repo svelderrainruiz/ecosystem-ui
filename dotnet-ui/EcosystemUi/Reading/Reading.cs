@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace EcosystemUi.Facts;
 
 /** The units of a quantity (Unit.ctl of the Reading): the words of the facts and their symbols map onto these. */
-public enum Unit { None, Count, Percent, DegC, DegF, W, GiB, MiB, GB, MB, Gbps, Mbps, GBps, MBps, S, Min, H, D, Px }
+public enum Unit { None, Count, Percent, DegC, DegF, W, GB, MB, Gbps, Mbps, GBps, MBps, S, Min, H, D, Px }
 
 public enum LimitKind { None, Maximum, Minimum }
 
@@ -51,21 +51,34 @@ public sealed class Reading
     private static readonly Regex ChangeEntryForm = new(@"^(?<name>.*?): (?<before>.*?) -> (?<after>.*)$", RegexOptions.Compiled);
     private static readonly Regex NumberTokenForm = new(@"^(?<value>-?\d+(?:\.\d+)?)(?<attached>[A-Za-z%])?$", RegexOptions.Compiled);
     private static readonly Regex PunctuationForm = new(@"^[(),;:]+|[(),;:]+$", RegexOptions.Compiled);
-    private static readonly Regex LimitForm = new(@"\blimit (?<value>\d+(?:\.\d+)?) *(?<unit>%|degC|degF|W|GiB|MiB|GB|MB|Gbps|Mbps|s|min|h|d)?", RegexOptions.Compiled);
+    private static readonly Regex UnclosedNumberForm = new(@"^(?<head>.*?)\((?<tail>\d[^()]*)$", RegexOptions.Compiled);
+    private static readonly Regex BinaryUnitForm = new(@"\b(?<value>\d+(?:\.\d+)?) ?(?<unit>GiB|MiB)\b", RegexOptions.Compiled);
+    private static readonly Regex BinaryPairForm = new(@"\b(?<a>\d+(?:\.\d+)?) ?/ ?(?<b>\d+(?:\.\d+)?) ?(?<unit>GiB|MiB)\b", RegexOptions.Compiled);
+
+    /** The binary units of a script (GiB, MiB) are not units of measurement for the operator (24 December 2026): a byte count is shown in SI units, GB = 10^9 bytes and MB = 10^6 bytes, so the number is converted and the unit renamed. */
+    internal static string NormalizeUnits(string text) => BinaryUnitForm.Replace(BinaryPairForm.Replace(text, p => SiText(p.Groups["a"].Value, p.Groups["unit"].Value) + " / " + SiText(p.Groups["b"].Value, p.Groups["unit"].Value)), m => SiText(m.Groups["value"].Value, m.Groups["unit"].Value));
+
+    /** One byte count in SI units: GB above 10^9 bytes, else MB. */
+    private static string SiText(string value, string unit)
+    {
+        var bytes = double.Parse(value, CultureInfo.InvariantCulture) * (unit == "GiB" ? 1073741824.0 : 1048576.0);
+        return bytes >= 1e9 ? NumberText(Math.Round(bytes / 1e9, 1)) + " GB" : NumberText(Math.Round(bytes / 1e6, 1)) + " MB";
+    }
+    private static readonly Regex LimitForm = new(@"\blimit (?<value>\d+(?:\.\d+)?) *(?<unit>%|degC|degF|W|GB|MB|Gbps|Mbps|s|min|h|d)?", RegexOptions.Compiled);
     private static readonly Regex StaleAnswerForm = new(@"^stale \(answer (?<when>\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}), (?<age>[^()]*)\)?$", RegexOptions.Compiled);
     private static readonly Regex LetterForm = new(@"^[GAR]$", RegexOptions.Compiled);
     private static readonly Regex TakenClockForm = new(@"^(?<h>\d{2}):(?<m>\d{2}):(?<s>\d{2})(?<sign>[+-])(?<oh>\d{2}):(?<om>\d{2})$", RegexOptions.Compiled);
 
     private static readonly IReadOnlyDictionary<string, Unit> UnitWords = new Dictionary<string, Unit>(StringComparer.Ordinal)
     {
-        ["%"] = Unit.Percent, ["degC"] = Unit.DegC, ["degF"] = Unit.DegF, ["W"] = Unit.W, ["GiB"] = Unit.GiB, ["MiB"] = Unit.MiB, ["GB"] = Unit.GB, ["MB"] = Unit.MB,
+        ["%"] = Unit.Percent, ["degC"] = Unit.DegC, ["degF"] = Unit.DegF, ["W"] = Unit.W, ["GB"] = Unit.GB, ["MB"] = Unit.MB,
         ["Gbps"] = Unit.Gbps, ["Mbps"] = Unit.Mbps, ["GB/s"] = Unit.GBps, ["MB/s"] = Unit.MBps, ["s"] = Unit.S, ["min"] = Unit.Min, ["h"] = Unit.H, ["d"] = Unit.D, ["px"] = Unit.Px
     };
 
     /** The unit as the facts write it. */
     public static string UnitText(Unit unit) => unit switch
     {
-        Unit.Percent => "%", Unit.DegC => "degC", Unit.DegF => "degF", Unit.W => "W", Unit.GiB => "GiB", Unit.MiB => "MiB", Unit.GB => "GB", Unit.MB => "MB",
+        Unit.Percent => "%", Unit.DegC => "degC", Unit.DegF => "degF", Unit.W => "W", Unit.GB => "GB", Unit.MB => "MB",
         Unit.Gbps => "Gb/s", Unit.Mbps => "Mb/s", Unit.GBps => "GB/s", Unit.MBps => "MB/s", Unit.S => "s", Unit.Min => "min", Unit.H => "h", Unit.D => "d", Unit.Px => "px", _ => ""
     };
 
@@ -105,13 +118,20 @@ public sealed class Reading
         return joined;
     }
 
-    /** Splits a value on `;` (inside a parenthesis too: `3.8 / 61 GiB used (6 %; limit 90 %)` gives its quantity, its percentage and its limit). */
+    /** Splits a value on `;` (inside a parenthesis too: `3.8 / 61 GB used (6 %; limit 90 %)` gives its quantity, its percentage and its limit; a percentage in an unclosed parenthesis is its own segment, so the limit attaches to it). */
     internal static List<string> SplitSegments(string value)
     {
         var parts = new List<string>();
         foreach (var part in value.Split(';'))
         {
             var text = part.Trim().Trim('(', ')').Trim();
+            var open = UnclosedNumberForm.Match(text);
+            if (open.Success && FirstNumber(open.Groups["head"].Value).Value != 0)
+            {
+                var head = open.Groups["head"].Value.Trim();
+                if (head.Length > 0) parts.Add(head);
+                text = open.Groups["tail"].Value.Trim();
+            }
             if (text.Length > 0) parts.Add(text);
         }
         return parts;
@@ -165,7 +185,7 @@ public sealed class Reading
     /** Parses a frame of the gateway: a length line, the letter, why, the time taken, the health row, then the fact lines. */
     public static Reading Parse(string frame)
     {
-        var lines = JoinWrapped(frame.Replace("\r", "").Split('\n'));
+        var lines = JoinWrapped(frame.Replace("\r", "").Split('\n')).Select(NormalizeUnits).ToList();
         var i = 0;
         if (lines.Count > 0 && Regex.IsMatch(lines[0], @"^\d{4}$")) i++;
         var letter = "";
