@@ -105,11 +105,16 @@ jobs:
           $project = (Resolve-Path "labview/Ecosystem UI.lvproj").Path
           $destinations = (Select-String -Path $project -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>' -AllMatches).Matches | ForEach-Object { [Net.WebUtility]::HtmlDecode($_.Groups[1].Value) } | Select-Object -Unique
           if (-not $destinations) { throw "no destination of a build specification in $project" }
+          $files = @()
           foreach ($dest in $destinations) {
+            if (-not $dest) { throw "a build specification of $project names no destination" }
             $file = [IO.Path]::GetFullPath((Join-Path $project $dest))
+            if (-not (Test-Path $file -PathType Leaf)) { throw "the output of a build specification is not a file: $file" }
             Write-Host "destination of a build specification: $dest -> $file"
-            Copy-Item $file out/ppl-build/ -ErrorAction Stop
+            $files += $file
           }
+          $files | Select-Object -Unique | ForEach-Object { Copy-Item $_ out/ppl-build/ -ErrorAction Stop }
+          if (-not (Test-Path "out/ppl-stamped/VERSION" -PathType Leaf)) { throw "the stamped project folder holds no VERSION file" }
           Copy-Item "out/ppl-stamped/VERSION" out/ppl-build/ -ErrorAction Stop
           Get-ChildItem out/ppl-build | Select-Object Name, Length | Format-Table | Out-String | Write-Host
       - uses: actions/upload-artifact@v4
