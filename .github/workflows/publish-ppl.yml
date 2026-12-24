@@ -118,8 +118,15 @@ jobs:
         with:
           name: ppl-build
           path: out/ppl-build
+      - name: Check the files of the build
+        run: |
+          test -f "out/ppl-build/Ecosystem UI.lvlibp" && test -f out/ppl-build/VERSION
+          for f in out/ppl-build/*; do
+            case "$f" in *.lvlibp | */VERSION | *.nipkg) ;; *) echo "unexpected file in the build: $f"; exit 1 ;; esac
+          done
+          ls out/ppl-build
       - name: Create the draft release of the tag
-        run: gh release create "$TAG" --draft --verify-tag --title "Ecosystem UI $TAG" --notes "The packed library Ecosystem UI.lvlibp of the LabVIEW UI, version $TAG (the file VERSION carries the full SemVer 2.0.0 string)." out/ppl-build/*
+        run: gh release create "$TAG" --draft --verify-tag --title "Ecosystem UI $TAG" --notes "The packed library Ecosystem UI.lvlibp of the LabVIEW UI, version $TAG (the file VERSION carries the full SemVer 2.0.0 string)." "out/ppl-build/Ecosystem UI.lvlibp" out/ppl-build/VERSION out/ppl-build/*.nipkg
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
