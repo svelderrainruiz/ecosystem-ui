@@ -1,8 +1,100 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        xmlns:local="using:EcosystemUi"
         x:Class="EcosystemUi.MainWindow"
-        Title="EcosystemUi">
+        Title="Ecosystem"
+        Width="1440" Height="900" MinWidth="1100" MinHeight="700"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized"
+        Background="{DynamicResource PageBrush}">
+  <!-- Three bands: the header, the reading (cards in columns by the width of the monitor) and the operator panel, the status bar. -->
+  <Grid RowDefinitions="48,*,32">
+    <Border Grid.Row="0" Background="{DynamicResource CardBrush}"
+            BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,0,0,1" Padding="20,0">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <TextBlock Text="Ecosystem" Classes="h1" />
+          <TextBlock x:Name="VersionText" Classes="mono" VerticalAlignment="Center" />
+          <TextBlock x:Name="MachineText" Classes="muted" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <local:Lamp x:Name="HeadLamp" Size="8" VerticalAlignment="Center" />
+          <TextBlock x:Name="HeadReading" Classes="mono" VerticalAlignment="Center" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="*,376">
+      <ScrollViewer Padding="20,12,12,12" HorizontalScrollBarVisibility="Disabled">
+        <Grid RowDefinitions="Auto,Auto" HorizontalAlignment="Stretch">
+          <Border Grid.Row="0" Classes="card" Padding="16,10,16,10">
+            <Grid ColumnDefinitions="Auto,14,*,Auto">
+              <local:Lamp x:Name="BannerLamp" Size="20" Ring="True" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="2" Spacing="2">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <TextBlock x:Name="BannerState" Classes="h1" VerticalAlignment="Center" />
+                  <TextBlock x:Name="BannerWhy" Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="900" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="14">
+                  <TextBlock x:Name="BannerHealth" Classes="mono" VerticalAlignment="Center" />
+                  <TextBlock x:Name="BannerChange" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="700" />
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Grid.Column="3" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                <TextBlock x:Name="BannerTaken" Classes="mono" HorizontalAlignment="Right" />
+                <TextBlock x:Name="BannerAge" Classes="muted" HorizontalAlignment="Right" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Grid x:Name="Columns" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="0,10,0,0" />
+        </Grid>
+      </ScrollViewer>
+
+      <Border Grid.Column="1" Classes="page hairline" BorderThickness="1,0,0,0" Padding="20,12,20,12">
+        <ScrollViewer>
+          <StackPanel Spacing="20">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Coordinators" Classes="h2" />
+              <StackPanel x:Name="CoordinatorPanel" Spacing="8" />
+              <TextBlock x:Name="ParkText" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+              <TextBlock Text="Order to the lead" Classes="h2" />
+              <TextBox x:Name="OrderBox" Classes="ui" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="88"
+                       PlaceholderText="The lead reads the order at the start of its next turn."
+                       KeyDown="OrderBox_KeyDown" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="muted" VerticalAlignment="Center" Text="Ctrl+Enter sends" Margin="0,0,8,0" />
+                <Button Grid.Column="1" Classes="primary" Theme="{StaticResource UiButton}" Content="Send order" Click="SendOrder_Click" />
+              </Grid>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+              <TextBlock Text="Approve or reject an item" Classes="h2" />
+              <TextBox x:Name="ItemBox" Classes="ui"
+                       PlaceholderText="The item: an issue, a pull request or a decision, by its number or name."
+                       KeyDown="ItemBox_KeyDown" />
+              <Grid ColumnDefinitions="*,8,*">
+                <Button Grid.Column="0" Theme="{StaticResource UiButton}" Content="Approve" Click="Approve_Click" />
+                <Button Grid.Column="2" Classes="danger" Theme="{StaticResource UiButton}" Content="Reject" Click="Reject_Click" />
+              </Grid>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+              <TextBlock Text="Sent" Classes="h2" />
+              <StackPanel x:Name="SentPanel" Spacing="4" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2" Background="{DynamicResource CardBrush}"
+            BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="20,0">
+      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <local:Lamp x:Name="StatusLamp" Size="8" VerticalAlignment="Center" />
+        <TextBlock x:Name="StatusText" Classes="secondary" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Border>
+  </Grid>
 </Window>

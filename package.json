@@ -1,6 +1,6 @@
 {
   "name": "ecosystem-ui-types",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "The official UI of ecosystem in TypeScript: the type definitions (phase 1) and the parser of the frame into a Reading (phase 1b); the LabVIEW type definitions follow each type by name (ecosystem wiki, Ecosystem-UI-requirements, UI-REQ-007).",
   "type": "module",
