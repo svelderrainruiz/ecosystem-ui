@@ -1,0 +1,35 @@
+{
+  "schema": "ecosystem-ui/installer-footprint@1",
+  "product": "Ecosystem UI",
+  "scope": "per user, no elevation (RequestExecutionLevel user); the installer writes nothing outside this list",
+  "folder": {
+    "path": "%LOCALAPPDATA%\\EcosystemUi",
+    "installed": [
+      "app\\EcosystemUi.exe (the self-contained single-file publish of dotnet-ui/EcosystemUi)",
+      "app\\types\\types.json (the type set the UI reads at start)",
+      "app\\VERSION (the stamp read for the version indicator)",
+      "uninstall.exe"
+    ],
+    "kept": [
+      "outbox\\ (the outbox of the lead and the operator: user data, never removed by the uninstaller)"
+    ]
+  },
+  "shortcuts": [
+    "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Ecosystem UI.lnk",
+    "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Ecosystem UI.lnk (the launch at sign-in)"
+  ],
+  "registry": [
+    "HKCU\\Software\\EcosystemUi (InstallDir)",
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EcosystemUi (the entry of Apps and features)"
+  ],
+  "processes": [
+    "taskkill /F /IM EcosystemUi.exe (a running copy is stopped before the copy and before the removal)"
+  ],
+  "not": [
+    "no scheduled task",
+    "no service",
+    "no folder of another product",
+    "no PATH change",
+    "no environment variable"
+  ]
+}
