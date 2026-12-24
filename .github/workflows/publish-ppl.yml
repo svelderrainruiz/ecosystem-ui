@@ -97,9 +97,14 @@ jobs:
       - name: Collect the outputs
         run: |
           New-Item -ItemType Directory -Force out/ppl-build | Out-Null
-          Copy-Item "builds/Ecosystem UI/Ecosystem UI.lvlibp" out/ppl-build/ -ErrorAction Stop
+          # LabVIEW resolves the relative destination of a build specification against the path of the project file itself
+          # (../builds/x beside labview/Ecosystem UI.lvproj lands in labview/builds/x; measured 24 December 2026).
+          $dest = (Select-String -Path "labview/Ecosystem UI.lvproj" -Pattern 'Name="Destination\[0\]\.path" Type="Path">([^<]+)</Property>').Matches[0].Groups[1].Value
+          $ppl = [IO.Path]::GetFullPath((Join-Path (Resolve-Path "labview/Ecosystem UI.lvproj").Path $dest))
+          Write-Host "destination of the build specification: $dest -> $ppl"
+          Copy-Item $ppl out/ppl-build/ -ErrorAction Stop
           Copy-Item "out/ppl-stamped/VERSION" out/ppl-build/ -ErrorAction Stop
-          Get-ChildItem "builds" -Recurse -Filter *.nipkg | Copy-Item -Destination out/ppl-build/ -ErrorAction SilentlyContinue
+          Get-ChildItem "labview" -Recurse -Filter *.nipkg | Copy-Item -Destination out/ppl-build/ -ErrorAction SilentlyContinue
           Get-ChildItem out/ppl-build | Select-Object Name, Length | Format-Table | Out-String | Write-Host
       - uses: actions/upload-artifact@v4
         with:
@@ -121,6 +126,7 @@ jobs:
       - name: Check the files of the build
         run: |
           test -f "out/ppl-build/Ecosystem UI.lvlibp" && test -f out/ppl-build/VERSION
+          shopt -s dotglob
           for f in out/ppl-build/*; do
             case "$f" in *.lvlibp | */VERSION | *.nipkg) ;; *) echo "unexpected file in the build: $f"; exit 1 ;; esac
           done
