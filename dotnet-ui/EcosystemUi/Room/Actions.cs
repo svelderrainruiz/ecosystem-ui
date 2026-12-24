@@ -28,9 +28,9 @@ public static class Actions
                 var given = element.TryGetProperty("given", out var g) && g.ValueKind == JsonValueKind.True;
                 var machine = Text(element, "machine");
                 var message = Text(element, "message");
-                var down = message.Contains("DOWN", StringComparison.Ordinal);
-                var state = given ? ReceiptState.Done : down ? ReceiptState.Done : ReceiptState.Failed;
-                receipts.Add(new Receipt(state, DateTimeOffset.Now, $"{machine}: {(given ? "order given, workers stopped first" : message)}"));
+                var alreadyDown = !given && message.StartsWith("DOWN", StringComparison.Ordinal);
+                var state = given ? ReceiptState.Done : alreadyDown ? ReceiptState.AlreadyDown : ReceiptState.Failed;
+                receipts.Add(new Receipt(state, DateTimeOffset.Now, $"{machine}: {(given ? "order given, workers stopped first" : alreadyDown ? $"already down, nothing ordered ({message.Substring(5).Trim()})" : message)}"));
             }
             catch (JsonException) { receipts.Add(new Receipt(ReceiptState.Failed, DateTimeOffset.Now, line)); }
         }

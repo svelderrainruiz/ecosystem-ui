@@ -148,8 +148,8 @@ public static partial class MachineStates
         var disks = facts.Where(f => f.Name.StartsWith("disk ", StringComparison.Ordinal)).ToList();
         if (disks.Count == 0) return NotRead;
         var used = disks.SelectMany(d => UsedForm().Matches(d.Text).Select(m => double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))).DefaultIfEmpty(-1).Max();
-        var diskVerdict = used < 0 ? 'N' : used >= 90 ? 'A' : 'G';
-        return new Cell($"{disks.Count} disks · {(used < 0 ? "no volume read" : $"{used:F0} % used {Word(diskVerdict)}")}", diskVerdict, [$"{disks.Count} disks by serial number", "limit 90 % used"]);
+        var diskVerdict = used < 0 ? 'N' : used >= 95 ? 'R' : used >= 90 ? 'A' : 'G';
+        return new Cell($"{disks.Count} disks · {(used < 0 ? "no volume read" : $"{used:F0} % used {Word(diskVerdict)}")}", diskVerdict, [$"{disks.Count} disks by serial number", "limit 90 % used (WARN), 95 % used (DOWN)"]);
     }
 
     private static Cell Model(ModelAnswer? model, bool answered, MachineRecord record, bool isHere)
