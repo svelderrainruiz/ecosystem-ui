@@ -10,7 +10,10 @@
     "page": "node src/page-cli.ts",
     "release-pack": "node src/release-cli.ts pack",
     "release-check": "node src/release-cli.ts check",
-    "types-report": "node src/types-report.ts"
+    "types-report": "node src/types-report.ts",
+    "publish-check": "node src/publish-cli.ts check",
+    "publish-stamp": "node src/publish-cli.ts stamp",
+    "publish-owners": "node src/publish-cli.ts owners"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

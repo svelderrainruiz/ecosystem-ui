@@ -1,0 +1,132 @@
+# The publication of the packed library of the LabVIEW UI (the operator's order of 24 December 2026).
+# Three jobs, one per action of the dispatch:
+#   check  (ubuntu): the tag is v followed by a SemVer 2.0.0 version (npm run publish-check), the package's own gates run
+#          (npm ci, npm run typecheck, npm test), and a copy of the LabVIEW project is stamped with the tag's four numbers
+#          (npm run publish-stamp) and kept as the artifact ppl-stamped with the file VERSION.
+#   build  (a self-hosted Windows runner with LabVIEW, labels Windows, X64 and LabVIEW): the project is stamped in place,
+#          the VIs of the library are checked for the record of the library that LabVIEW writes when it saves a VI as a
+#          member (npm run publish-owners; exit 3 names the VIs to add to the library in LabVIEW), the packed library
+#          Ecosystem UI.lvlibp is built by the LabVIEW CLI from the build specification Ecosystem UI PPL
+#          (ExecuteBuildSpec); when the project holds a Package build specification named Ecosystem UI Package it is built
+#          too (the .nipkg). The outputs are kept as the artifact ppl-build.
+#   draft  (ubuntu): the draft release of the tag with the files of ppl-build (gh release create --draft --verify-tag), read back.
+# The tag is signed and pushed by the operator before the dispatch (the release rule UI-REQ-007): no job creates, signs or
+# pushes a tag, and the draft names the tag (--verify-tag fails when the tag does not exist).
+# The tag and the action reach every script through the environment (TAG, ACTION): they are never interpolated into a script.
+name: publish-ppl
+run-name: publish-ppl ${{ inputs.action }} ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "check: validate the tag and stamp a copy of the project; build: build the packed library on the LabVIEW runner; draft: the draft release with the built files"
+        required: true
+        type: choice
+        options: [check, build, draft]
+        default: check
+      tag:
+        description: "The release tag: v followed by a SemVer 2.0.0 version (vX.Y.Z[-pre][+build]); the tag exists before the dispatch"
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  ACTION: ${{ inputs.action }}
+  TAG: ${{ inputs.tag }}
+concurrency:
+  group: publish-ppl-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check the tag
+        run: npm run publish-check -- "$TAG"
+      - name: Stamp a copy of the project
+        run: |
+          npm run publish-stamp -- "labview/Ecosystem UI.lvproj" "Ecosystem UI PPL" "$TAG" out/ppl-stamped
+          git diff --no-index --stat "labview/Ecosystem UI.lvproj" "out/ppl-stamped/Ecosystem UI.lvproj" || true
+          git diff --no-index "labview/Ecosystem UI.lvproj" "out/ppl-stamped/Ecosystem UI.lvproj" | grep '^[+-]' | grep -v '^[+-][+-]' | grep -v 'Bld_autoIncrement\|Bld_version' && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppl-stamped
+          path: out/ppl-stamped/
+          retention-days: 14
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action != 'check'
+    needs: check
+    runs-on: [self-hosted, Windows, X64, LabVIEW]
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Stamp the project in place
+        run: npm run publish-stamp -- "labview/Ecosystem UI.lvproj" "Ecosystem UI PPL" $env:TAG out/ppl-stamped
+      - name: Copy the stamped project over the project of the tree
+        run: Copy-Item -Force "out/ppl-stamped/Ecosystem UI.lvproj" "labview/Ecosystem UI.lvproj"
+      - name: Check that the VIs of the library record the library
+        run: npm run publish-owners -- labview
+      - name: Build the packed library
+        run: |
+          & "C:\Program Files (x86)\National Instruments\Shared\LabVIEW CLI\LabVIEWCLI.exe" -OperationName ExecuteBuildSpec -ProjectPath "labview/Ecosystem UI.lvproj" -BuildSpecName "Ecosystem UI PPL" -LogToConsole TRUE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the package when the project holds its build specification
+        run: |
+          if (Select-String -Path "labview/Ecosystem UI.lvproj" -Pattern 'Name="Ecosystem UI Package"' -Quiet) {
+            & "C:\Program Files (x86)\National Instruments\Shared\LabVIEW CLI\LabVIEWCLI.exe" -OperationName ExecuteBuildSpec -ProjectPath "labview/Ecosystem UI.lvproj" -BuildSpecName "Ecosystem UI Package" -LogToConsole TRUE
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else { Write-Host "no build specification Ecosystem UI Package in the project: the package is not built" }
+      - name: Collect the outputs
+        run: |
+          New-Item -ItemType Directory -Force out/ppl-build | Out-Null
+          Copy-Item "builds/Ecosystem UI/Ecosystem UI.lvlibp" out/ppl-build/ -ErrorAction Stop
+          Copy-Item "out/ppl-stamped/VERSION" out/ppl-build/ -ErrorAction Stop
+          Get-ChildItem "builds" -Recurse -Filter *.nipkg | Copy-Item -Destination out/ppl-build/ -ErrorAction SilentlyContinue
+          Get-ChildItem out/ppl-build | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppl-build
+          path: out/ppl-build/
+          retention-days: 14
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'draft'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release and upload the built files
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ppl-build
+          path: out/ppl-build
+      - name: Create the draft release of the tag
+        run: gh release create "$TAG" --draft --verify-tag --title "Ecosystem UI $TAG" --notes "The packed library Ecosystem UI.lvlibp of the LabVIEW UI, version $TAG (the file VERSION carries the full SemVer 2.0.0 string)." out/ppl-build/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+      - name: Read the draft back
+        run: |
+          gh api "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == "'"$TAG"'" and .draft) | {name, tag_name, draft, assets: [.assets[].name]}' | tee out/draft.json
+          test "$(jq '.assets | length' out/draft.json)" -ge 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
